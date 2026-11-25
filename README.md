@@ -8,6 +8,7 @@ scrap.tf, stntrading.eu, marketplace.tf, mannco.store and posts.tf.
 
 [![Version](https://img.shields.io/github/v/release/Allen0246/tf2_trading_enhancer?label=version&color=2ea44f)](https://github.com/Allen0246/tf2_trading_enhancer/releases)
 [![Firefox Add-ons](https://img.shields.io/badge/Firefox-Add--ons-FF7139?logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/firefox/addon/tf2-trading-enhancer/)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome-Web_Store-4285F4?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/tf2-trading-enhancer/egjfaogenlifnnakifbigcmpmdjljmia)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ![The Steam trade-offer page with item summaries, collapsed duplicates and pure totals](.github/screenshots/trade-offer.png)
@@ -62,7 +63,7 @@ scrap.tf, stntrading.eu, marketplace.tf, mannco.store and posts.tf.
 ## Install
 
 - **Firefox:** [TF2 Trading Enhancer on Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tf2-trading-enhancer/)
-- **Chrome:** coming soon to the Chrome Web Store.
+- **Chrome:** [TF2 Trading Enhancer on the Chrome Web Store](https://chromewebstore.google.com/detail/tf2-trading-enhancer/egjfaogenlifnnakifbigcmpmdjljmia)
 
 Install it from your browser's store, and it updates automatically.
 
