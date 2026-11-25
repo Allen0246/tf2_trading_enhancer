@@ -6,6 +6,8 @@ trade-offer page, links every item to the same item on the other trading
 sites, and adds bulk-selection and pricing helpers across Steam, backpack.tf,
 scrap.tf, stntrading.eu, marketplace.tf, mannco.store and posts.tf.
 
+[![Version](https://img.shields.io/github/v/release/Allen0246/tf2_trading_enhancer?label=version&color=2ea44f)](https://github.com/Allen0246/tf2_trading_enhancer/releases)
+[![Firefox Add-ons](https://img.shields.io/badge/Firefox-Add--ons-FF7139?logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/firefox/addon/tf2-trading-enhancer/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 ![The Steam trade-offer page with item summaries, collapsed duplicates and pure totals](.github/screenshots/trade-offer.png)
@@ -59,9 +61,10 @@ scrap.tf, stntrading.eu, marketplace.tf, mannco.store and posts.tf.
 
 ## Install
 
-TF2 Trading Enhancer is coming soon to **Firefox Add-ons** and the **Chrome
-Web Store**. Once it is listed, install it from your browser's store, and it
-updates automatically.
+- **Firefox:** [TF2 Trading Enhancer on Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tf2-trading-enhancer/)
+- **Chrome:** coming soon to the Chrome Web Store.
+
+Install it from your browser's store, and it updates automatically.
 
 ## Setup (optional Steam Web API key)
 
