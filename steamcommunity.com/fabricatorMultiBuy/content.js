@@ -214,12 +214,11 @@ easy to extend if another one (e.g. a Professional-specific category) is
 ever reported, without guessing at wording that hasn't actually been seen on
 the page.
 */
+// A "Non-Craftable ..." item can never be used in a Fabricator (crafting),
+// so neither pattern accepts that prefix.
 const GENERIC_INPUT_CONFIGS = new Map([
-  ["unique killstreak item", { href: buildGenericInputSearchHref("killstreak"), namePattern: /^(?:Non-Craftable )?Killstreak\b/i }],
-  [
-    "unique specialized killstreak item",
-    { href: buildGenericInputSearchHref("specialized killstreak"), namePattern: /^(?:Non-Craftable )?Specialized Killstreak\b/i },
-  ],
+  ["unique killstreak item", { href: buildGenericInputSearchHref("killstreak"), namePattern: /^Killstreak\b/i }],
+  ["unique specialized killstreak item", { href: buildGenericInputSearchHref("specialized killstreak"), namePattern: /^Specialized Killstreak\b/i }],
 ]);
 
 /*
@@ -320,6 +319,155 @@ export function extractValidNamesFromSearchHtml(html, namePattern, count) {
 }
 
 /*
+Steam's multibuy page buys an item NAME's cheapest listing, and listings of
+the same name can differ: some carry "( Not Usable in Crafting )" and can't
+go into a Fabricator (confirmed live 2026-11-29: a user's Buy Parts bought a
+non-craftable "Specialized Killstreak Kritzkrieg", the cheapest of its 24
+listings; 5 of them were non-craftable, renamed or not). The multibuy page
+can't be told to skip them, so a name is only picked when its cheapest
+listing is craftable.
+
+The listing page's own data (the JSON in its <script id="valve-ssr-data">,
+renderContext.queryData, a "market_item_search" query) has each listing's
+price (unPrice + unFee, in minor units of eCurrency) and full description
+(confirmed live). It holds one page of listings in the ACCOUNT'S own Market
+sort, not necessarily cheapest-first (see marketListingOrderBook.js), so the
+cheapest listing isn't simply the first one. Instead, the page is fetched
+with Steam's own listing filter for the non-craftable line (?q=, the search
+box on the listing page): no such listing means the name is safe; otherwise
+the cheapest non-craftable price is compared with the cheapest listing
+overall (see cheapestListingCraftability).
+*/
+const NOT_USABLE_IN_CRAFTING_PATTERN = /\(\s*Not Usable in Crafting\s*\)/i;
+const NOT_USABLE_IN_CRAFTING_FILTER = "( Not Usable in Crafting )";
+// How many of the search's cheapest names are checked beyond the ones
+// needed. Each check is one or two Market page loads, and Steam rate-limits
+// those, so this stays small.
+const EXTRA_GENERIC_CANDIDATES = 4;
+
+/*
+@description: The listings out of a Market listing page's own data (see the
+note above). Pure, so it's testable without a fetch.
+@param {string} html - the listing page's HTML.
+@param {string} itemName - the page's item name; a query for another item
+on the same page is ignored.
+@returns {?{totalCount: number, listings: Array<{priceMinorUnits: number, currencyId: number, notUsableInCrafting: boolean}>}}
+null when the page has no such data (a changed page, an error page).
+*/
+export function parseListingSearchFromPageHtml(html, itemName) {
+  const match = /<script\b[^>]*\bid="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i.exec(String(html || ""));
+  if (!match) return null;
+  let queries;
+  try {
+    const queryData = JSON.parse(match[1])?.renderContext?.queryData;
+    queries = (typeof queryData === "string" ? JSON.parse(queryData) : queryData)?.queries;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(queries)) return null;
+
+  const wanted = String(itemName || "").trim().toLowerCase();
+  for (const query of queries) {
+    const [kind, params] = Array.isArray(query?.queryKey) ? query.queryKey : [];
+    if (kind !== "market_item_search") continue;
+    if (String(params?.strItemName || "").trim().toLowerCase() !== wanted) continue;
+    const pages = query.state?.data?.pages;
+    if (!Array.isArray(pages) || pages.length === 0) continue;
+
+    const listings = pages
+      .flatMap((page) => (Array.isArray(page?.listings) ? page.listings : []))
+      .map((listing) => ({
+        priceMinorUnits: Number(listing?.unPrice) + Number(listing?.unFee),
+        currencyId: Number(listing?.eCurrency),
+        notUsableInCrafting: (listing?.description?.descriptions || []).some((line) => NOT_USABLE_IN_CRAFTING_PATTERN.test(String(line?.value || ""))),
+      }))
+      .filter((listing) => Number.isFinite(listing.priceMinorUnits));
+    const totalCount = Number(pages[0]?.total_count);
+    return { totalCount: Number.isFinite(totalCount) ? totalCount : listings.length, listings };
+  }
+  return null;
+}
+
+/*
+@description: Whether Steam's multibuy page would buy a craftable listing
+for this name: its cheapest listing must be strictly cheaper than every
+"Not Usable in Crafting" one (on a tie, the multibuy page could take either).
+Fails closed: anything it can't be sure of is "not craftable", with a reason.
+@param {?Object} state.filtered - parseListingSearchFromPageHtml of the page
+filtered to non-craftable listings.
+@param {?Object} state.all - the same for the unfiltered page (only needed
+when the filtered one has listings).
+@param {?number} state.steamLowestMinorUnits - Steam's own lowest price
+(priceoverview), for when the unfiltered page alone can't tell the cheapest.
+@param {?number} state.steamCurrencyId - the currency of steamLowestMinorUnits.
+@returns {{craftable: boolean, noNotCraftableListings?: boolean, reason?: string}}
+noNotCraftableListings: the name has no non-craftable listing at all, so
+buying more than one of it is safe too.
+*/
+export function cheapestListingCraftability({ filtered, all = null, steamLowestMinorUnits = null, steamCurrencyId = null }) {
+  if (!filtered) return { craftable: false, reason: "the listing page's data couldn't be read" };
+  if (filtered.totalCount === 0) return { craftable: true, noNotCraftableListings: true };
+  if (filtered.listings.length === 0 || filtered.listings.length < filtered.totalCount) {
+    return { craftable: false, reason: "too many non-craftable listings to check" };
+  }
+  const cheapestNotCraftable = Math.min(...filtered.listings.map((listing) => listing.priceMinorUnits));
+  const currencyId = filtered.listings[0].currencyId;
+
+  let lowest = null;
+  const prices = (all?.listings || []).filter((listing) => listing.currencyId === currencyId).map((listing) => listing.priceMinorUnits);
+  if (prices.length > 0 && prices.length === all.listings.length) {
+    if (all.listings.length >= all.totalCount) lowest = Math.min(...prices);
+    else if (prices.every((price, i) => i === 0 || price >= prices[i - 1])) lowest = prices[0];
+  }
+  if (lowest === null && Number.isFinite(steamLowestMinorUnits) && steamCurrencyId === currencyId) lowest = steamLowestMinorUnits;
+  if (lowest === null) return { craftable: false, reason: "the cheapest listing couldn't be determined" };
+
+  return lowest < cheapestNotCraftable
+    ? { craftable: true, noNotCraftableListings: false }
+    : { craftable: false, reason: "its cheapest listing is Not Usable in Crafting" };
+}
+
+async function fetchMarketPageHtml(url) {
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error(`Steam returned HTTP ${response.status}`);
+  return response.text();
+}
+
+/*
+@description: cheapestListingCraftability for one item name, loading only
+what it needs: the filtered page always, the unfiltered page only when the
+name has non-craftable listings, Steam's own lowest price only when that
+page can't tell the cheapest. English, since the filter and the pattern are
+English text.
+@throws on an HTTP failure (a rate limit, most likely), so the caller stops
+instead of loading more pages.
+*/
+async function checkCheapestListingCraftable(name) {
+  const base = `https://steamcommunity.com/market/listings/${TF2_APP_ID}/${encodeURIComponent(name)}?l=english`;
+  // URLSearchParams gives "q=%28+Not+Usable+in+Crafting+%29", the form
+  // confirmed live.
+  const filtered = parseListingSearchFromPageHtml(
+    await fetchMarketPageHtml(`${base}&${new URLSearchParams({ q: NOT_USABLE_IN_CRAFTING_FILTER })}`),
+    name
+  );
+  if (!filtered || filtered.totalCount === 0) return cheapestListingCraftability({ filtered });
+
+  const all = parseListingSearchFromPageHtml(await fetchMarketPageHtml(base), name);
+  const result = cheapestListingCraftability({ filtered, all });
+  if (result.craftable || result.reason !== "the cheapest listing couldn't be determined") return result;
+
+  let steamLowestMinorUnits = null;
+  let steamCurrencyId = null;
+  try {
+    steamCurrencyId = await getWalletCurrencyId();
+    if (steamCurrencyId) steamLowestMinorUnits = parseMarketPriceText(await getScmLowestPriceText(name, steamCurrencyId))?.minorUnits ?? null;
+  } catch {
+    // Stays unknown: not craftable, see cheapestListingCraftability.
+  }
+  return cheapestListingCraftability({ filtered, all, steamLowestMinorUnits, steamCurrencyId });
+}
+
+/*
 @description: Fetches searchHref (same-origin, no relay needed - see
 fetchMultiBuyTotal's own note) and resolves it to `quantityNeeded` units of
 currently-listed items matching namePattern (see GENERIC_INPUT_CONFIGS' own
@@ -332,16 +480,22 @@ next-cheapest listing up its own order book (almost certainly pricier, not a
 repeat of that first price) - Steam's own multibuy page has no way to preview
 that per-unit escalation before checkout the way it can for a single unit, so
 buying N distinct cheap items instead avoids the whole question and is
-generally the cheaper choice anyway. If the search doesn't have enough
-distinct valid results to cover quantityNeeded, the shortfall is piled onto
-the single cheapest one found (best effort - still resolves SOMETHING
-purchasable rather than failing the whole input) rather than left unresolved.
+generally the cheaper choice anyway.
+
+Only names whose cheapest listing is craftable are picked (see
+checkCheapestListingCraftable), checked cheapest-first, one at a time, up to
+EXTRA_GENERIC_CANDIDATES names beyond the ones needed. If too few distinct
+names pass, the shortfall is piled onto the cheapest passing name that has
+no non-craftable listing at all (a second unit buys its second-cheapest
+listing, which must be craftable too); without one, the input isn't
+resolved.
 @returns: an array of {name, quantity} entries (quantity is 1 for every entry
-except a possible shortfall top-up on the first/cheapest one).
-@throws: on a non-OK HTTP response, or when nothing on the page validates at
-all - caught by this file's own caller, which falls back to a manual
-"search it yourself" note for that one generic input rather than failing
-the whole button, or (crucially) trusting a wrong name.
+except a possible shortfall top-up).
+@throws: on a non-OK HTTP response, when nothing on the page validates at
+all, or when too few craftable matches were found - caught by this file's
+own caller, which falls back to a manual "search it yourself" note for that
+one generic input rather than failing the whole button, or (crucially)
+trusting a wrong or uncraftable item.
 */
 async function resolveGenericItems(searchHref, namePattern, quantityNeeded) {
   // Force English regardless of the account's own display language -
@@ -357,7 +511,7 @@ async function resolveGenericItems(searchHref, namePattern, quantityNeeded) {
   if (!response.ok) throw new Error(`Steam returned HTTP ${response.status}`);
 
   const html = await response.text();
-  const distinctNames = extractValidNamesFromSearchHtml(html, namePattern, quantityNeeded);
+  const distinctNames = extractValidNamesFromSearchHtml(html, namePattern, quantityNeeded + EXTRA_GENERIC_CANDIDATES);
   if (distinctNames.length === 0) {
     // Diagnostic counts included directly in the thrown message (surfaced
     // via this file's own console.warn at the call site) - tells apart "the
@@ -368,9 +522,26 @@ async function resolveGenericItems(searchHref, namePattern, quantityNeeded) {
     throw new Error(`No valid current listing found for this generic search (page had ${spanCount} plain-text spans, ${html.length} chars total).`);
   }
 
-  const resolved = distinctNames.map((name) => ({ name, quantity: 1 }));
-  const shortfall = quantityNeeded - distinctNames.length;
-  if (shortfall > 0) resolved[0].quantity += shortfall;
+  const passing = [];
+  const skipped = [];
+  for (const name of distinctNames) {
+    if (passing.length >= quantityNeeded) break;
+    const result = await checkCheapestListingCraftable(name);
+    if (result.craftable) passing.push({ name, noNotCraftableListings: result.noNotCraftableListings });
+    else skipped.push(`${name} (${result.reason})`);
+  }
+  if (skipped.length > 0) console.info(`[TF2 Trading Enhancer] fabricatorMultiBuy: skipped ${skipped.join(", ")}`);
+  if (passing.length === 0) {
+    throw new Error(`None of the ${distinctNames.length} cheapest matches has a craftable cheapest listing: ${skipped.join(", ")}.`);
+  }
+
+  const resolved = passing.map(({ name }) => ({ name, quantity: 1 }));
+  const shortfall = quantityNeeded - passing.length;
+  if (shortfall > 0) {
+    const topUp = passing.findIndex((entry) => entry.noNotCraftableListings);
+    if (topUp === -1) throw new Error(`Only ${passing.length} of the ${quantityNeeded} needed craftable matches were found.`);
+    resolved[topUp].quantity += shortfall;
+  }
   return resolved;
 }
 
@@ -393,7 +564,7 @@ function buildGenericInputsNote(genericResults) {
     const summary = resolvedItems?.map(({ name, quantity }) => (quantity > 1 ? `${name} ×${quantity}` : name)).join(", ");
     line.append(
       resolvedItems
-        ? `"${genericName}" was substituted with the cheapest currently-listed match(es): ${summary}. Prices can change before checkout, so `
+        ? `"${genericName}" was substituted with the cheapest currently-listed craftable match(es): ${summary}. Listings can change before checkout, so `
         : `Couldn't automatically resolve "${genericName}". `
     );
 
@@ -950,7 +1121,7 @@ export function showMultiBuyVerifyReminder() {
     searchLink.style.color = "#7ab0d0";
     notice.appendChild(searchLink);
 
-    notice.append(" before completing checkout.");
+    notice.append(' before completing checkout, and make sure the one you buy isn\'t "Not Usable in Crafting".');
     nameCell.appendChild(notice);
   }
 

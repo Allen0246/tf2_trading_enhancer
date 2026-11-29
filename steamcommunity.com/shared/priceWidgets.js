@@ -231,8 +231,8 @@ export function waitForImagePanel(callback, timeoutMs = 15000) {
 
 /*
 @description: Walks up from el until it finds an ancestor with its own
-direct <h2> child - a Steam Market item info panel's own confirmed
-structural signature (see findMarketInfoPanels). Dynamic (no fixed hop
+title <h2> (see findInfoPanelTitle) - a Steam Market item info panel's own
+confirmed structural signature (see findMarketInfoPanels). Dynamic (no fixed hop
 count) rather than a fixed "parentElement x N" walk, since confirmed live,
 that depth isn't actually constant across every anchor/item type - a fixed
 3-levels-up walk from "Inspect in Game..." specifically missed a
@@ -247,8 +247,27 @@ kept to leaf, stateless pieces only).
 export function findInfoPanelAncestor(el) {
   let node = el.parentElement;
   while (node && node !== document.body) {
-    if (node.querySelector(":scope > h2") !== null) return node;
+    if (findInfoPanelTitle(node) !== null) return node;
     node = node.parentElement;
+  }
+  return null;
+}
+
+/*
+@description: An info panel's title <h2>: a direct child in the older
+layout, or one level down in the newer one, where it shares a row with the
+"Copy link to clipboard" button (panel > div > h2, confirmed live
+2026-11-29; without this the listing modal got no links at all). Only one
+level, so an h2 deeper inside some unrelated part of an ancestor can't make
+that ancestor look like a panel.
+@returns {?Element}
+*/
+export function findInfoPanelTitle(panel) {
+  const direct = panel.querySelector(":scope > h2");
+  if (direct) return direct;
+  for (const child of panel.children || []) {
+    const nested = child.querySelector?.(":scope > h2");
+    if (nested) return nested;
   }
   return null;
 }

@@ -11,6 +11,7 @@ import {
   BARS_ICON_SVG,
   HISTORY_ICON_SVG,
   findInfoPanelAncestor,
+  findInfoPanelTitle,
   findMarketInfoPanels,
   findListingBuyButtons,
   isDisplayedPriceText,
@@ -312,6 +313,34 @@ test("findInfoPanelAncestor walks up until it finds an ancestor with a direct h2
   const link = wrapper.appendChild(new FakePanelElement("a", { textContent: "Inspect in Game..." }));
 
   assert.equal(findInfoPanelAncestor(link), infoPanel);
+});
+
+// Steam's newer listing modal (confirmed live 2026-11-29) puts the title in
+// a row with a "Copy link to clipboard" button: panel > div > h2, and the
+// Buy button two levels down (panel > div > div > button). With only the
+// direct-child check the modal got no links at all.
+test("REGRESSION: findInfoPanelAncestor finds the newer layout's panel, whose h2 shares a row with the copy-link button", () => {
+  global.document = { body: new FakePanelElement("body") };
+  const infoPanel = new FakePanelElement("div");
+  const titleRow = infoPanel.appendChild(new FakePanelElement("div"));
+  const title = titleRow.appendChild(new FakePanelElement("h2", { textContent: "Killstreak Southern Hospitality" }));
+  titleRow.appendChild(new FakePanelElement("button", { textContent: "" }));
+  const priceRow = infoPanel.appendChild(new FakePanelElement("div")).appendChild(new FakePanelElement("div"));
+  const buy = priceRow.appendChild(new FakePanelElement("button", { textContent: "Buy" }));
+
+  assert.equal(findInfoPanelAncestor(buy), infoPanel);
+  assert.equal(findInfoPanelTitle(infoPanel), title);
+});
+
+test("findInfoPanelTitle prefers a direct h2 and doesn't look deeper than one level", () => {
+  const oldLayout = new FakePanelElement("div");
+  const direct = oldLayout.appendChild(new FakePanelElement("h2", { textContent: "Old" }));
+  oldLayout.appendChild(new FakePanelElement("div")).appendChild(new FakePanelElement("h2", { textContent: "Other" }));
+  assert.equal(findInfoPanelTitle(oldLayout), direct);
+
+  const tooDeep = new FakePanelElement("div");
+  tooDeep.appendChild(new FakePanelElement("div")).appendChild(new FakePanelElement("div")).appendChild(new FakePanelElement("h2"));
+  assert.equal(findInfoPanelTitle(tooDeep), null);
 });
 
 test("findInfoPanelAncestor returns null when no ancestor up to document.body has a direct h2 child", () => {

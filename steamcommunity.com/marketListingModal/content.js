@@ -35,6 +35,7 @@ import {
   findLabeledValue,
   getMarketListingItemNameFromUrl,
   findMarketInfoPanels,
+  findInfoPanelTitle,
 } from "../shared/priceWidgets.js";
 import {
   createButtonLink,
@@ -80,7 +81,7 @@ per-panel <h2> text, which only ever reflects whichever listing is on top).
 @returns: trimmed title text, or null.
 */
 function findModalItemName(infoPanel) {
-  return infoPanel.querySelector(":scope > h2")?.textContent?.trim() || null;
+  return findInfoPanelTitle(infoPanel)?.textContent?.trim() || null;
 }
 
 /*
@@ -244,7 +245,7 @@ async function maybeInsertIntoModal() {
     const picture = findNearestItemPicture(infoPanel);
     const signalsPanel = isEnglishSteamPage()
       ? infoPanel
-      : (await loadEnglishPanelForMarketItem(infoPanel.querySelector(":scope > h2"), picture)) || infoPanel;
+      : (await loadEnglishPanelForMarketItem(findInfoPanelTitle(infoPanel), picture)) || infoPanel;
 
     const knownEffectName = findModalEffectName(signalsPanel);
     // The listing's effect behind the modal's large picture, like the

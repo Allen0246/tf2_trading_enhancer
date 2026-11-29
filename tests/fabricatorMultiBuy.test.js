@@ -6,6 +6,8 @@ import {
   extractValidNamesFromSearchHtml,
   showMultiBuyVerifyReminder,
   estimateSellerReceivesMinorUnits,
+  parseListingSearchFromPageHtml,
+  cheapestListingCraftability,
 } from "../steamcommunity.com/fabricatorMultiBuy/content.js";
 
 // fabricatorMultiBuy/content.js adds a "Buy Parts" button under a
@@ -418,9 +420,50 @@ function searchResultHtml(names) {
   return names.map((name) => `<span class="h9k0m4mdzeY-">${name}</span>`).join("");
 }
 
-function fetchImplFor({ searchHtml = "", multibuyHtml = "" } = {}) {
+// A Market listing page in the shape Steam's current page serves it
+// (confirmed live 2026-11-29): its listings live in the JSON of
+// <script id="valve-ssr-data">, at renderContext.queryData (itself a JSON
+// string), in a "market_item_search" query. Each listing here is
+// [price in cents, notUsableInCrafting?]; unPrice/unFee split it like Steam.
+function listingPageHtml(itemName, listings, { totalCount = listings.length, strQuery } = {}) {
+  const toListing = ([cents, notUsableInCrafting], i) => ({
+    listingid: String(1000 + i),
+    unPrice: cents - 10,
+    unFee: 10,
+    eCurrency: 3,
+    description: {
+      market_hash_name: itemName,
+      descriptions: [{ value: "Level 8 Medi Gun" }, ...(notUsableInCrafting ? [{ value: "( Not Usable in Crafting )" }] : [])],
+    },
+  });
+  const queryData = {
+    mutations: [],
+    queries: [
+      { state: { data: null }, queryKey: ["market", "watchlistlookup"] },
+      {
+        state: { data: { pages: [{ more: totalCount > listings.length, start: 0, total_count: totalCount, listings: listings.map(toListing) }] } },
+        queryKey: ["market_item_search", { appid: 440, strItemName: itemName, sort: { field: 0, direction: 1 }, ...(strQuery ? { strQuery } : {}) }],
+      },
+    ],
+  };
+  const ssr = { route: "/market/listings/:appid/:name/:bucket?", loaderData: [], renderContext: { queryData: JSON.stringify(queryData) } };
+  return `<html><body><div id="root"></div><script type="application/json" id="valve-ssr-data" nonce="x">${JSON.stringify(ssr)}</script></body></html>`;
+}
+
+// listingPages: { [itemName]: { notCraftable: [...listings], all: [...listings], allTotal } }
+// for the craftability check; an item not in it has no "Not Usable in
+// Crafting" listings at all, so it passes with one request. Any other
+// listing page (the finished Kit's own) gets multibuyHtml, as before.
+function fetchImplFor({ searchHtml = "", multibuyHtml = "", listingPages = {} } = {}) {
   return async (url) => {
     if (url.includes("/market/search")) return { ok: true, text: async () => searchHtml };
+    const listing = /\/market\/listings\/440\/([^?]+)\?l=english(&q=)?/.exec(url);
+    if (listing) {
+      const name = decodeURIComponent(listing[1]);
+      const pages = listingPages[name] || { notCraftable: [] };
+      if (listing[2]) return { ok: true, text: async () => listingPageHtml(name, pages.notCraftable, { strQuery: "( Not Usable in Crafting )" }) };
+      if (pages.all) return { ok: true, text: async () => listingPageHtml(name, pages.all, { totalCount: pages.allTotal ?? pages.all.length }) };
+    }
     return { ok: true, text: async () => multibuyHtml };
   };
 }
@@ -431,8 +474,8 @@ function fetchImplFor({ searchHtml = "", multibuyHtml = "" } = {}) {
 // Kit's own ingredient - added) needs a Specialized-tier one - each is
 // deliberately tier-SPECIFIC, not a shared "any Killstreak tier" check, so a
 // wrong-tier substitution can never slip through.
-const BASIC_TIER_PATTERN = /^(?:Non-Craftable )?Killstreak\b/i;
-const SPECIALIZED_TIER_PATTERN = /^(?:Non-Craftable )?Specialized Killstreak\b/i;
+const BASIC_TIER_PATTERN = /^Killstreak\b/i;
+const SPECIALIZED_TIER_PATTERN = /^Specialized Killstreak\b/i;
 
 // extractValidNamesFromSearchHtml - pure, no fetch/DOM needed. Most of these
 // only need the single cheapest match, so they ask for count=1 and unwrap it.
@@ -666,6 +709,221 @@ test("a resolve failure's own thrown message includes diagnostic counts, not jus
   assert.ok(loggedError);
   assert.match(loggedError.message, /1 plain-text spans/);
   assert.match(loggedError.message, new RegExp(`${nonMatchingHtml.length} chars total`));
+});
+
+// --- craftable listings only ------------------------------------------------
+// Confirmed live 2026-11-29: Buy Parts bought a "Specialized Killstreak
+// Kritzkrieg" marked "( Not Usable in Crafting )". Steam's multibuy page buys
+// a name's cheapest listing, and that one was non-craftable (5 of its 24
+// listings were, renamed or not).
+
+test("parseListingSearchFromPageHtml reads each listing's price, currency and the Not Usable in Crafting line", () => {
+  const html = listingPageHtml("Specialized Killstreak Kritzkrieg", [[192, false], [149, true]], { totalCount: 24 });
+  assert.deepEqual(parseListingSearchFromPageHtml(html, "Specialized Killstreak Kritzkrieg"), {
+    totalCount: 24,
+    listings: [
+      { priceMinorUnits: 192, currencyId: 3, notUsableInCrafting: false },
+      { priceMinorUnits: 149, currencyId: 3, notUsableInCrafting: true },
+    ],
+  });
+});
+
+test("parseListingSearchFromPageHtml ignores another item's query and returns null without the page's data", () => {
+  const html = listingPageHtml("Specialized Killstreak Wrench", [[100, false]]);
+  assert.equal(parseListingSearchFromPageHtml(html, "Specialized Killstreak Kritzkrieg"), null);
+  assert.equal(parseListingSearchFromPageHtml("<html><body>An error was encountered</body></html>", "X"), null);
+  assert.equal(parseListingSearchFromPageHtml('<script type="application/json" id="valve-ssr-data">{not json</script>', "X"), null);
+  assert.equal(parseListingSearchFromPageHtml(undefined, "X"), null);
+});
+
+const parsed = (listings, totalCount = listings.length) =>
+  parseListingSearchFromPageHtml(listingPageHtml("Item", listings, { totalCount }), "Item");
+
+test("cheapestListingCraftability: no non-craftable listing at all is craftable, even for more than one unit", () => {
+  assert.deepEqual(cheapestListingCraftability({ filtered: parsed([], 0) }), { craftable: true, noNotCraftableListings: true });
+});
+
+test("cheapestListingCraftability: the live Kritzkrieg case (cheapest €1.49 is non-craftable) is not craftable", () => {
+  const filtered = parsed([[225, true], [198, true], [197, true], [155, true], [149, true]]);
+  const all = parsed([[3685, false], [239, false], [225, true], [158, false]], 4); // every listing, any order
+  assert.equal(cheapestListingCraftability({ filtered, all }).craftable, false);
+});
+
+test("cheapestListingCraftability: a craftable listing strictly cheaper than every non-craftable one is craftable", () => {
+  const filtered = parsed([[198, true]]);
+  const all = parsed([[239, false], [198, true], [158, false]], 3);
+  assert.deepEqual(cheapestListingCraftability({ filtered, all }), { craftable: true, noNotCraftableListings: false });
+});
+
+test("cheapestListingCraftability: a tie at the cheapest price is not craftable (the multibuy could take either)", () => {
+  const filtered = parsed([[158, true]]);
+  const all = parsed([[158, false], [158, true]], 2);
+  assert.equal(cheapestListingCraftability({ filtered, all }).craftable, false);
+});
+
+test("cheapestListingCraftability: an incomplete page in another sort needs Steam's own lowest price", () => {
+  const filtered = parsed([[198, true]]);
+  const all = parsed([[3685, false], [239, false]], 24); // 2 of 24, not cheapest-first
+  assert.equal(cheapestListingCraftability({ filtered, all }).craftable, false);
+  assert.equal(cheapestListingCraftability({ filtered, all, steamLowestMinorUnits: 158, steamCurrencyId: 3 }).craftable, true);
+  assert.equal(cheapestListingCraftability({ filtered, all, steamLowestMinorUnits: 198, steamCurrencyId: 3 }).craftable, false);
+  // Another currency's price can't be compared.
+  assert.equal(cheapestListingCraftability({ filtered, all, steamLowestMinorUnits: 158, steamCurrencyId: 1 }).craftable, false);
+});
+
+test("cheapestListingCraftability: an incomplete page sorted cheapest-first uses its first listing", () => {
+  const filtered = parsed([[198, true]]);
+  assert.equal(cheapestListingCraftability({ filtered, all: parsed([[150, false], [160, false]], 24) }).craftable, true);
+  assert.equal(cheapestListingCraftability({ filtered, all: parsed([[198, true], [210, false]], 24) }).craftable, false);
+});
+
+test("cheapestListingCraftability fails closed on unreadable data or more non-craftable listings than shown", () => {
+  assert.equal(cheapestListingCraftability({ filtered: null }).craftable, false);
+  assert.equal(cheapestListingCraftability({ filtered: parsed([[198, true]], 30), all: parsed([[100, false]], 1) }).craftable, false);
+});
+
+test("REGRESSION: skips a name whose cheapest listing is Not Usable in Crafting, and buys the next-cheapest craftable name", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Specialized Killstreak Item x 1"], {
+    title: "Professional Killstreak Test Weapon Kit Fabricator",
+  });
+  const listingUrls = [];
+  const fetchImpl = fetchImplFor({
+    searchHtml: searchResultHtml(["Specialized Killstreak Kritzkrieg", "Specialized Killstreak Wrench"]),
+    listingPages: {
+      "Specialized Killstreak Kritzkrieg": { notCraftable: [[225, true], [149, true]], all: [[3685, false], [149, true], [158, false]] },
+    },
+  });
+  installGlobals({
+    c0: container,
+    fetchImpl: async (url) => {
+      if (url.includes("/market/listings/")) listingUrls.push(url);
+      return fetchImpl(url);
+    },
+  });
+
+  await showFabricatorMultiBuy();
+  await flush(12);
+
+  const link = findBlock(container).children[0];
+  assert.doesNotMatch(link.href, /Kritzkrieg/);
+  assert.match(link.href, /items%5B%5D=Specialized\+Killstreak\+Wrench&qty%5B%5D=1/);
+  // Kritzkrieg: filtered + unfiltered page; Wrench: filtered page only (none
+  // non-craftable). The finished Kit's own listing page (the value card) is
+  // left out.
+  assert.deepEqual(
+    listingUrls
+      .map((url) => [decodeURIComponent(url.split("/440/")[1].split("?")[0]), url.includes("&q=")])
+      .filter(([name]) => !name.endsWith(" Kit")),
+    [["Specialized Killstreak Kritzkrieg", true], ["Specialized Killstreak Kritzkrieg", false], ["Specialized Killstreak Wrench", true]]
+  );
+  assert.match(listingUrls[0], /&q=%28\+Not\+Usable\+in\+Crafting\+%29$/); // the form confirmed live
+  assert.match(listingUrls[0], /[?&]l=english\b/);
+});
+
+test("keeps a name that has non-craftable listings when a craftable one is cheaper", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Killstreak Item x 1"]);
+  installGlobals({
+    c0: container,
+    fetchImpl: fetchImplFor({
+      searchHtml: searchResultHtml(["Killstreak Wrench", "Killstreak Bonesaw"]),
+      listingPages: { "Killstreak Wrench": { notCraftable: [[300, true]], all: [[250, false], [300, true]] } },
+    }),
+  });
+
+  await showFabricatorMultiBuy();
+  await flush(12);
+
+  assert.match(findBlock(container).children[0].href, /items%5B%5D=Killstreak\+Wrench&qty%5B%5D=1/);
+});
+
+test("never picks a Non-Craftable name, even when it's the cheapest search result", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Killstreak Item x 1"]);
+  installGlobals({ c0: container, fetchImpl: fetchImplFor({ searchHtml: searchResultHtml(["Non-Craftable Killstreak Wrench", "Killstreak Bonesaw"]) }) });
+
+  await showFabricatorMultiBuy();
+  await flush(12);
+
+  const link = findBlock(container).children[0];
+  assert.doesNotMatch(link.href, /Non-Craftable/);
+  assert.match(link.href, /items%5B%5D=Killstreak\+Bonesaw/);
+});
+
+test("falls back to the manual note when no candidate's cheapest listing is craftable", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Killstreak Item x 1"]);
+  const bad = { notCraftable: [[100, true]], all: [[100, true], [120, false]] };
+  installGlobals({
+    c0: container,
+    fetchImpl: fetchImplFor({ searchHtml: searchResultHtml(["Killstreak Wrench", "Killstreak Bonesaw"]), listingPages: { "Killstreak Wrench": bad, "Killstreak Bonesaw": bad } }),
+  });
+  const warnCalls = [];
+  const originalWarn = console.warn;
+  const originalInfo = console.info;
+  console.warn = (...args) => warnCalls.push(args);
+  console.info = () => {};
+  try {
+    await showFabricatorMultiBuy();
+    await flush(12);
+  } finally {
+    console.warn = originalWarn;
+    console.info = originalInfo;
+  }
+
+  const block = findBlock(container);
+  assert.equal(block.children.length, 1); // the manual note only
+  assert.match(block.querySelectorAll(".tf2te-fabricator-manual-inputs")[0].textContent, /Couldn't automatically resolve/);
+  const loggedError = warnCalls[0].find((arg) => arg instanceof Error);
+  assert.match(loggedError.message, /None of the 2 cheapest matches has a craftable cheapest listing/);
+});
+
+test("a shortfall is only topped up on a name with no non-craftable listings at all", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Killstreak Item x 2"]);
+  // One distinct match, with a non-craftable listing above its cheapest: a
+  // second unit would buy the second-cheapest listing, the non-craftable one.
+  installGlobals({
+    c0: container,
+    fetchImpl: fetchImplFor({
+      searchHtml: searchResultHtml(["Killstreak Wrench"]),
+      listingPages: { "Killstreak Wrench": { notCraftable: [[120, true]], all: [[100, false], [120, true]] } },
+    }),
+  });
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    await showFabricatorMultiBuy();
+    await flush(12);
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  const block = findBlock(container);
+  assert.match(block.querySelectorAll(".tf2te-fabricator-manual-inputs")[0].textContent, /Couldn't automatically resolve/);
+});
+
+test("stops checking after an HTTP failure (a rate limit) instead of loading more listing pages", async () => {
+  const container = buildPanel(["The following are the inputs that must be fulfilled.", "Unique Killstreak Item x 1"]);
+  const listingUrls = [];
+  installGlobals({
+    c0: container,
+    fetchImpl: async (url) => {
+      if (url.includes("/market/search")) return { ok: true, text: async () => searchResultHtml(["Killstreak Wrench", "Killstreak Bonesaw"]) };
+      if (url.includes("/market/listings/")) {
+        listingUrls.push(url);
+        return { ok: false, status: 429, text: async () => "" };
+      }
+      return { ok: true, text: async () => "" };
+    },
+  });
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    await showFabricatorMultiBuy();
+    await flush(12);
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.equal(listingUrls.length, 1);
+  assert.match(findBlock(container).querySelectorAll(".tf2te-fabricator-manual-inputs")[0].textContent, /Couldn't automatically resolve/);
 });
 
 test("shows a note explaining the auto-substitution, with a link to verify on Steam Market", async () => {
