@@ -964,7 +964,7 @@ window.__tf2te__.scripts.push(
                      */
                     function getSummary(items, apps, steamid) {
                         // helper for getting effect url
-                        const { getEffectURL } = shared.offers.unusual;
+                        const { getEffectImage } = shared.offers.unusual;
                         const { getIconURL, getKillstreakIconURL } = shared.offers.identifiers;
                         const ids = apps['440'];
                         let html = '';
@@ -1016,7 +1016,7 @@ window.__tf2te__.scripts.push(
                             let classes = 'summary_item';
 
                             if (effect !== undefined && effect !== 'none') {
-                                backgroundImages += `, url('${getEffectURL(effect)}')`;
+                                backgroundImages += `, ${getEffectImage(effect)}`;
                             }
 
                             if (uncraft) {
@@ -3495,21 +3495,29 @@ window.__tf2te__.scripts.push(
                  * separate injection timing, so a CustomEvent with no
                  * listener present yet is simply lost, not queued.
                  * @param {string} steamid64
-                 * @returns {Promise<Object>} { bannedSites: string[] } or { error }.
+                 * @param {boolean} [force] - a Retry click: runs even while
+                 * automatic checks are paused (utils/repTfInfo.js's
+                 * lookUpRepTfBans).
+                 * @returns {Promise<Object>} { bannedSites: string[] } or
+                 * { error, reason, until } (reason: "timeout", "failed" or
+                 * "paused"; until: when a pause ends).
+                 * Rejects with isTimeout after 15s without an answer.
                  * See #23.
                  */
-                function resolveRepCheck(steamid64) {
+                function resolveRepCheck(steamid64, force = false) {
                     return new Promise((resolve, reject) => {
                         const requestId = `${Date.now()}-${Math.random()}`;
 
                         const dispatch = () => {
-                            document.dispatchEvent(new CustomEvent(REP_CHECK_REQUEST_EVENT, { detail: JSON.stringify({ requestId, steamid64 }) }));
+                            document.dispatchEvent(new CustomEvent(REP_CHECK_REQUEST_EVENT, { detail: JSON.stringify({ requestId, steamid64, force }) }));
                         };
 
                         const timeoutId = setTimeout(() => {
                             clearInterval(retryId);
                             document.removeEventListener(REP_CHECK_RESPONSE_EVENT, onResponse);
-                            reject(new Error('Timed out waiting for rep check'));
+                            const error = new Error('Timed out waiting for rep check');
+                            error.isTimeout = true;
+                            reject(error);
                         }, 15000);
 
                         function onResponse(event) {
@@ -3528,23 +3536,58 @@ window.__tf2te__.scripts.push(
                     });
                 }
 
-                // Neutral while the check runs or when it couldn't be
-                // done - only an actual rep.tf answer gets red or green.
+                // Neutral while the check runs; amber ("warning") when it
+                // didn't finish, so an unchecked partner never looks the same
+                // as a checked one; red or green only for a real rep.tf
+                // answer. Same as steamcommunity.com/steamLinks/content.js's
+                // own copy.
                 const REP_CHECK_BANNER_COLORS = {
-                    neutral: { border: 'rgba(255, 255, 255, 0.25)', background: 'rgba(255, 255, 255, 0.05)' },
-                    banned: { border: '#e74c3c', background: 'rgba(231, 76, 60, 0.15)' },
-                    clean: { border: '#2ecc71', background: 'rgba(46, 204, 113, 0.1)' },
+                    neutral: { border: 'rgba(255, 255, 255, 0.25)', background: 'rgba(255, 255, 255, 0.05)', title: '#fff' },
+                    warning: { border: '#f0b429', background: 'rgba(240, 180, 41, 0.12)', title: '#ffc83d' },
+                    banned: { border: '#e74c3c', background: 'rgba(231, 76, 60, 0.15)', title: '#fff' },
+                    clean: { border: '#2ecc71', background: 'rgba(46, 204, 113, 0.1)', title: '#fff' },
                 };
+
+                // What the amber banner says for each way the check can fail
+                // to finish. Same text as steamLinks/content.js's
+                // REP_CHECK_NOT_FINISHED_* (a test keeps them equal).
+                const REP_CHECK_NOT_FINISHED_TITLE = "Ban check didn't finish";
+                const REP_CHECK_NOT_FINISHED_DETAILS = {
+                    timeout: "Rep.TF didn't answer in time, so this account hasn't been checked for bans.",
+                    failed: "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.",
+                    paused: "Rep.TF failed several times in a row, so automatic ban checks are paused until {time}. This account hasn't been checked.",
+                };
+                // "until {time}" when the pause's end time isn't known (see
+                // steamLinks/content.js's own copy, REP_CHECK_PAUSED_FALLBACK).
+                const REP_CHECK_PAUSED_FALLBACK = "for up to 3 hours";
+
+                /**
+                 * The amber banner's line for a check that didn't finish: "paused"
+                 * names the time automatic checks resume, in the browser's own time
+                 * format. Same as steamLinks/content.js's repCheckNotFinishedDetail.
+                 */
+                function repCheckNotFinishedDetail(reason, until) {
+                    const text = REP_CHECK_NOT_FINISHED_DETAILS[reason] || REP_CHECK_NOT_FINISHED_DETAILS.failed;
+                    if (!text.includes('{time}')) return text;
+                    const ends = Number(until);
+                    if (!Number.isFinite(ends) || ends <= Date.now()) return text.replace('until {time}', REP_CHECK_PAUSED_FALLBACK);
+                    return text.replace('{time}', new Date(ends).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+                }
 
                 /**
                  * Builds the banner element itself, in its neutral
                  * "Checking bans…" state - shown right away and updated in
                  * place by setRepCheckBanner once rep.tf answers, so the
-                 * page doesn't shift when the result lands.
+                 * page doesn't shift when the result lands. role="status"
+                 * announces each new state to screen readers (politely).
                  */
                 function buildRepCheckBanner() {
                     const banner = document.createElement('div');
+                    banner.setAttribute('role', 'status');
+                    // Focusable from script only, for Retry (see showRepCheckWarning).
+                    banner.tabIndex = -1;
                     banner.appendChild(document.createElement('strong'));
+                    banner.appendChild(document.createElement('div'));
                     banner.appendChild(document.createElement('div'));
                     setRepCheckBanner(banner, 'neutral', 'Checking bans…', 'Looking this account up on Rep.TF.');
 
@@ -3558,9 +3601,11 @@ window.__tf2te__.scripts.push(
                  * third-party content (see utils/repTfInfo.js's own note on
                  * why), and bannedSites (the only piece of that data used
                  * here) flows straight into detailText.
+                 * @param {HTMLElement[]} [actions] - the banner's action row
+                 * (only the amber state has any); emptied otherwise.
                  */
-                function setRepCheckBanner(banner, state, titleText, detailText) {
-                    const { border, background } = REP_CHECK_BANNER_COLORS[state];
+                function setRepCheckBanner(banner, state, titleText, detailText, actions = []) {
+                    const { border, background, title: titleColor } = REP_CHECK_BANNER_COLORS[state];
 
                     // contain: inline-size - the banner's own text never
                     // widens the shared box it sits in (see where that box
@@ -3576,11 +3621,50 @@ window.__tf2te__.scripts.push(
                         color: #fff;
                         font-size: 12px;
                         line-height: 1.4;
+                        outline: none;
                     `;
 
-                    const [title, detail] = banner.children;
+                    const [title, detail, actionRow] = banner.children;
                     title.textContent = titleText;
+                    title.style.color = titleColor;
                     detail.textContent = detailText;
+                    for (const child of [...actionRow.children]) actionRow.removeChild(child);
+                    for (const action of actions) actionRow.appendChild(action);
+                    actionRow.style.cssText = actions.length ? 'display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;' : 'display: none;';
+                }
+
+                const REP_CHECK_ACTION_STYLE = `
+                    display: inline-block;
+                    padding: 3px 12px;
+                    border-radius: 3px;
+                    font: inherit;
+                    font-size: 12px;
+                    line-height: 1.4;
+                    color: #fff;
+                    cursor: pointer;
+                    text-decoration: none;
+                `;
+
+                /**
+                 * The amber banner's two ways forward: Retry (runs the check
+                 * again, even while automatic checks are paused) and rep.tf's
+                 * own page for the partner.
+                 */
+                function buildRepCheckNotFinishedActions(onRetry) {
+                    const retry = document.createElement('button');
+                    retry.type = 'button';
+                    retry.textContent = 'Retry';
+                    retry.style.cssText = `${REP_CHECK_ACTION_STYLE} border: 1px solid #f0b429; background: rgba(240, 180, 41, 0.25);`;
+                    retry.addEventListener('click', onRetry);
+
+                    const open = document.createElement('a');
+                    open.href = `https://rep.tf/${PARTNER_STEAMID}`;
+                    open.target = '_blank';
+                    open.rel = 'noopener noreferrer';
+                    open.textContent = 'Check on rep.tf ↗';
+                    open.style.cssText = `${REP_CHECK_ACTION_STYLE} border: 1px solid rgba(255, 255, 255, 0.3); background: transparent;`;
+
+                    return [retry, open];
                 }
 
                 // Same outbound profile links steamcommunity.com/steamLinks/
@@ -3779,30 +3863,46 @@ window.__tf2te__.scripts.push(
                  * row are both appended by this function's caller instead,
                  * synchronously/on-inventory-load rather than awaited here,
                  * so a slow or failed rep check can never hold either of
-                 * them back. A failed check stays neutral ("unavailable"),
-                 * never a green all-clear for a check that didn't happen.
+                 * them back. A check that didn't finish (no answer in time,
+                 * an error, checks paused) turns amber with the reason, a
+                 * Retry button and a rep.tf link, never a green all-clear
+                 * for a check that didn't happen.
                  * @param {HTMLElement} container - The header's own box of our rows.
                  * @param {HTMLElement} linksRow - Already appended to container; the banner is inserted before it.
                  */
                 async function showRepCheckWarning(container, linksRow) {
                     const banner = buildRepCheckBanner();
                     container.insertBefore(banner, linksRow);
+                    await runRepCheckInto(banner, false);
+                }
 
-                    const showUnavailable = (reason) => {
-                        console.warn('[TF2 Trading Enhancer] Rep check failed:', reason);
-                        setRepCheckBanner(banner, 'neutral', 'Ban check unavailable', "Couldn't reach Rep.TF. Use the rep.tf button to check manually.");
+                async function runRepCheckInto(banner, force) {
+                    setRepCheckBanner(banner, 'neutral', 'Checking bans…', 'Looking this account up on Rep.TF.');
+
+                    const showNotFinished = (reason, message, until = null) => {
+                        console.warn('[TF2 Trading Enhancer] Rep check failed:', message);
+                        const detail = repCheckNotFinishedDetail(reason, until);
+                        const onRetry = () => {
+                            // The Retry button goes away with the amber
+                            // state; focus stays on the banner instead of
+                            // dropping to the page, and its role="status"
+                            // reads out the new result.
+                            if (banner.focus) banner.focus({ preventScroll: true });
+                            runRepCheckInto(banner, true);
+                        };
+                        setRepCheckBanner(banner, 'warning', `⚠ ${REP_CHECK_NOT_FINISHED_TITLE}`, detail, buildRepCheckNotFinishedActions(onRetry));
                     };
 
                     let result;
                     try {
-                        result = await resolveRepCheck(PARTNER_STEAMID);
+                        result = await resolveRepCheck(PARTNER_STEAMID, force);
                     } catch (e) {
-                        showUnavailable(e.message);
+                        showNotFinished(e.isTimeout ? 'timeout' : 'failed', e.message);
                         return;
                     }
 
                     if (result.error) {
-                        showUnavailable(result.error);
+                        showNotFinished(result.reason, result.error, result.until);
                         return;
                     }
 

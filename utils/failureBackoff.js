@@ -32,9 +32,12 @@ need a new one. A caller that runs very often (utils/marketplaceTfPricing.js,
 once per page update) checks `instanceof` only to skip its warning.
 */
 export class BackoffCooldownError extends Error {
-  constructor() {
+  // cooldownUntil: when the cooldown ends (ms since epoch), for a caller
+  // that tells the user (utils/repTfInfo.js's paused ban check).
+  constructor(cooldownUntil = null) {
     super("Skipped: in cooldown after repeated failures");
     this.name = "BackoffCooldownError";
+    this.cooldownUntil = cooldownUntil;
   }
 }
 
@@ -67,12 +70,16 @@ export function createFailureBackoff({ storageKey, maxConsecutiveFailures, coold
     now. The original error from fn() is rethrown after being recorded, so
     a caller's existing catch block sees the exact same error shape it
     already handles today.
+
+    ignoreCooldown runs fn() even during the cooldown, for a call the user
+    asked for themselves (a Retry button): the cooldown only exists to stop
+    automatic retries. Its outcome is recorded the same way.
     */
-    async attempt(fn) {
+    async attempt(fn, { ignoreCooldown = false } = {}) {
       const state = await getState();
 
-      if (Date.now() < state.cooldownUntil) {
-        throw new BackoffCooldownError();
+      if (!ignoreCooldown && Date.now() < state.cooldownUntil) {
+        throw new BackoffCooldownError(state.cooldownUntil);
       }
 
       try {

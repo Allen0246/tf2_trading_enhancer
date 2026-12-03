@@ -509,12 +509,16 @@ function buildRow(entry) {
   // this file's own header note, design point 2). refreshCounts only rewrites
   // the header/footer text, so it keeps the footer total in step with the
   // edit without touching this row.
+  // Keys are whole numbers only (backpack.tf doesn't take fractional keys on
+  // a listing), so "1.5" stays 1. Metal takes a decimal comma too ("3,44",
+  // as typed in many locales): parseFloat alone stopped at the comma and
+  // read 3.
   keysInput.addEventListener("input", () => {
     entry.keys = parseInt(keysInput.value, 10) || 0;
     if (drawer) refreshCounts(drawer.queue);
   });
   metalInput.addEventListener("input", () => {
-    entry.metal = parseFloat(metalInput.value) || 0;
+    entry.metal = parseFloat(metalInput.value.replace(",", ".")) || 0;
     if (drawer) refreshCounts(drawer.queue);
   });
 

@@ -47,7 +47,7 @@ scrap.tf, stntrading.eu, marketplace.tf, mannco.store and posts.tf.
   on backpack.tf yourself, rep.tf ban checks on trade partners and profiles,
   and a warning on Steam's API key page when the key there isn't yours.
 - **Private by design.** Everything runs in your browser. No account, no
-  tracking, no data collection.
+  tracking, and nothing about you is sent to the developer.
 
 ## Supported sites
 
@@ -226,8 +226,11 @@ other right away.
 
 ## Privacy and security
 
-- **No data collection.** No analytics, no tracking, no account. See
-  [PRIVACY.md](PRIVACY.md).
+- **Nothing sent to the developer.** No analytics, no tracking, no account.
+  The lookups some features need go straight to the service involved: a
+  SteamID to rep.tf for ban checks, item names to pricedb.io for prices, your
+  Steam Web API key only to Steam. Firefox lists these as data collection when
+  you install. See [PRIVACY.md](PRIVACY.md).
 - **No third-party fonts or images.** Fonts and icons ship with the
   extension; the only pictures it fetches are the larger Unusual effect
   images, from its own image host.

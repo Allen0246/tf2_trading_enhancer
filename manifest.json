@@ -2,7 +2,7 @@
   "manifest_version": 3,
 
   "name": "TF2 Trading Enhancer",
-  "version": "1.0.1",
+  "version": "1.0.2",
 
   "description": "Useful scripts for TF2 trading",
 
@@ -10,7 +10,7 @@
     "gecko": {
       "id": "tf2-trading-enhancer@allen0246",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": ["personallyIdentifyingInfo", "websiteContent", "authenticationInfo"]
       }
     }
   },
@@ -87,7 +87,7 @@
     },
     {
       "matches": ["https://*.backpack.tf/*", "https://steamcommunity.com/*"],
-      "js": ["steamcommunity.com/tradeOffer/extensionUrlBridge.js"],
+      "js": ["steamcommunity.com/tradeOffer/effectImageBridge.js"],
       "run_at": "document_start"
     },
     {
@@ -95,6 +95,7 @@
       "js": [
         "steamcommunity.com/tradeOffer/unusualEffects.js",
         "steamcommunity.com/tradeOffer/bundledParticleIds.js",
+        "steamcommunity.com/tradeOffer/iconImages.js",
         "steamcommunity.com/tradeOffer/shared.js",
         "steamcommunity.com/tradeOffer/pages/backpackProfile.js",
         "steamcommunity.com/tradeOffer/pages/marketListing.js",
@@ -144,7 +145,7 @@
 
   "web_accessible_resources": [
     {
-      "resources": ["images/particles/**", "images/icons/**"],
+      "resources": ["images/particles/**"],
       "matches": ["https://steamcommunity.com/*", "https://*.backpack.tf/*"]
     },
     {

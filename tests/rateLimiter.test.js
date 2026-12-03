@@ -147,6 +147,42 @@ test("createRateLimiter.waitForSlot reserves a slot immediately when under maxRe
   assert.equal(stored.testTimestamps.length, 1);
 });
 
+// Reported in a bug ticket: calls running at once each read the same saved
+// history before any of them saved its slot, so 40 calls all went through a
+// 15-per-window limit.
+test("REGRESSION: calls running at once never take more slots than maxRequests", async () => {
+  const store = {};
+  // Real storage is asynchronous; each step yields, so the calls interleave.
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  globalThis.chrome = {
+    storage: {
+      local: {
+        async get(keys) {
+          await tick();
+          const result = {};
+          for (const k of keys) if (k in store) result[k] = store[k];
+          return result;
+        },
+        async set(obj) {
+          await tick();
+          Object.assign(store, obj);
+        },
+      },
+    },
+  };
+  const limiter = createRateLimiter({ storageKey: "concurrentTimestamps", windowMs: 60_000, minIntervalMs: 0 });
+  // The ones that have to wait are stopped as soon as they start waiting.
+  const cancelFlag = { cancelled: false };
+  const stop = () => {
+    cancelFlag.cancelled = true;
+  };
+
+  const results = await Promise.all(Array.from({ length: 40 }, () => limiter.waitForSlot(15, stop, cancelFlag)));
+
+  assert.equal(results.filter(Boolean).length, 15);
+  assert.equal(store.concurrentTimestamps.length, 15);
+});
+
 test("createRateLimiter.waitForSlot filters out timestamps older than windowMs before counting", async () => {
   const now = Date.now();
   const storage = fakeStorageLocal({ testTimestamps: [now - 120_000] }); // well outside a 60s window

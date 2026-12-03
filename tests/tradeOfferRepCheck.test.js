@@ -148,6 +148,57 @@ test("a failed relay (ok: false) responds with an error, not an empty bannedSite
   assert.equal(payload.error, "rep.tf lookup failed");
 });
 
+// Reported in a bug ticket: an error answer from rep.tf ({success: false},
+// no site checked) read as a clean profile.
+test("REGRESSION: rep.tf answering without checking anything responds with an error, not an empty bannedSites array", async () => {
+  sendMessageImpl = async () => ({ ok: true, data: { success: false, message: "Rate limited" } });
+  dispatchedEvents.length = 0;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+
+  try {
+    fireRequest({ requestId: "req-unchecked", steamid64: "76561198000000009" });
+    await flush();
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  const payload = JSON.parse(dispatchedEvents[0].detail);
+  assert.equal(payload.bannedSites, undefined);
+  assert.equal(payload.error, "rep.tf lookup failed");
+  assert.equal(payload.reason, "failed");
+});
+
+test("a lookup that didn't finish says why (reason), and force from a Retry click reaches the lookup", async () => {
+  // Pause automatic checks: three failures in a row.
+  sendMessageImpl = async () => ({ ok: false, error: "boom" });
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    for (let i = 0; i < 3; i++) {
+      fireRequest({ requestId: `req-pause-${i}`, steamid64: "76561198000000010" });
+      await flush();
+    }
+    dispatchedEvents.length = 0;
+    sendMessageCalls.length = 0;
+    fireRequest({ requestId: "req-paused", steamid64: "76561198000000010" });
+    await flush();
+    assert.equal(sendMessageCalls.length, 0);
+    const pausedPayload = JSON.parse(dispatchedEvents[0].detail);
+    assert.equal(pausedPayload.reason, "paused");
+    assert.ok(pausedPayload.until > Date.now(), "says when automatic checks resume");
+
+    sendMessageImpl = async () => ({ ok: true, data: { success: true, steamBans: { banned: "good" } } });
+    dispatchedEvents.length = 0;
+    fireRequest({ requestId: "req-forced", steamid64: "76561198000000010", force: true });
+    await flush();
+    assert.equal(sendMessageCalls.length, 1);
+    assert.deepEqual(JSON.parse(dispatchedEvents[0].detail).bannedSites, []);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
 test("a request with requestId == null is ignored - no relay call, no response", async () => {
   sendMessageCalls.length = 0;
   dispatchedEvents.length = 0;
@@ -160,7 +211,7 @@ test("a request with requestId == null is ignored - no relay call, no response",
 });
 
 test("handledRequestIds dedupes a repeated requestId - the relay is only ever called once for it", async () => {
-  sendMessageImpl = async () => ({ ok: true, data: { success: true } });
+  sendMessageImpl = async () => ({ ok: true, data: { success: true, steamBans: { banned: "good" } } });
   sendMessageCalls.length = 0;
   dispatchedEvents.length = 0;
 

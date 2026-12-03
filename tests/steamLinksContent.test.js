@@ -15,9 +15,31 @@ function fakeGetURL(path) {
 
 function createFakeElement(tag) {
   const classes = new Set();
+  const listeners = {};
   return {
     tagName: tag,
     style: {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
+    addEventListener(type, cb) {
+      (listeners[type] ||= []).push(cb);
+    },
+    click() {
+      (listeners.click || []).forEach((cb) => cb({ type: "click" }));
+    },
+    focusCalls: 0,
+    focus() {
+      this.focusCalls++;
+    },
+    removeChild(el) {
+      this.children = this.children.filter((c) => c !== el);
+      return el;
+    },
     _textContent: "",
     get textContent() {
       return this._textContent;
@@ -37,7 +59,7 @@ function createFakeElement(tag) {
   };
 }
 
-function installGlobals({ hostHtml = "", locationButtons = undefined, pathname = "/id/someuser" } = {}) {
+function installGlobals({ hostHtml = "", locationButtons = undefined, pathname = "/id/someuser", storage = {} } = {}) {
   const buttonsEl = locationButtons === undefined ? createFakeElement("div") : locationButtons;
 
   globalThis.document = {
@@ -51,7 +73,7 @@ function installGlobals({ hostHtml = "", locationButtons = undefined, pathname =
   globalThis.window = { location: { href: `https://steamcommunity.com${pathname}` } };
 
   let sendMessageImpl = async () => ({ ok: true, data: { success: true } });
-  const storageStore = {};
+  const storageStore = { ...storage };
   globalThis.chrome = {
     runtime: {
       getURL: fakeGetURL,
@@ -189,7 +211,7 @@ test("steamLinks appends a red rep-check banner when rep.tf flags the profile as
 
 test("steamLinks appends a green all-clear banner when rep.tf reports no bans", async () => {
   const { buttonsEl, setSendMessageImpl } = installGlobals({ hostHtml: VALID_HOST_HTML });
-  setSendMessageImpl(async () => ({ ok: true, data: { success: true } }));
+  setSendMessageImpl(async () => ({ ok: true, data: { success: true, steamBans: { banned: "good" } } }));
 
   steamLinks();
   await flush();
@@ -199,33 +221,133 @@ test("steamLinks appends a green all-clear banner when rep.tf reports no bans", 
   assert.equal(banner.children[0].textContent, "✓ No bans found");
 });
 
-// A failed lookup must not read as "no bans": a neutral "unavailable" banner
-// rather than a green all-clear for a check that never happened.
-test("steamLinks leaves the rep.tf banner neutral ('unavailable', not green) and doesn't crash when the rep.tf relay itself fails", async () => {
+const AMBER = "#f0b429";
+
+function quietly(fn) {
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  return Promise.resolve(fn()).finally(() => {
+    console.warn = originalWarn;
+  });
+}
+
+// A check that didn't finish must never look like a finished one: amber,
+// with why, a Retry button and a rep.tf link (asked for after a bug ticket
+// where an error answer read as a green "No bans found").
+test("steamLinks turns the banner amber with Retry and a rep.tf link when the rep.tf relay fails", async () => {
   const { buttonsEl, setSendMessageImpl } = installGlobals({ hostHtml: VALID_HOST_HTML });
   setSendMessageImpl(async () => {
     throw new Error("network down");
   });
-  const originalWarn = console.warn;
-  console.warn = () => {};
 
-  try {
+  await quietly(async () => {
     steamLinks();
     await flush();
-  } finally {
-    console.warn = originalWarn;
-  }
+  });
 
-  // rowBreak + 5 links + a neutral "unavailable" banner, never green.
+  // rowBreak + 5 links + the banner.
   assert.equal(buttonsEl.children.length, 7);
   const banner = buttonsEl.children[6];
-  assert.equal(banner.children[0].textContent, "Ban check unavailable");
+  const [title, detail, actions] = banner.children;
+  assert.equal(title.textContent, "⚠ Ban check didn't finish");
+  assert.equal(detail.textContent, "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.");
+  assert.ok(banner.style.cssText.includes(AMBER), "expected the amber border");
   assert.doesNotMatch(banner.style.cssText, /#2ecc71/);
+  assert.equal(banner.getAttribute("role"), "status");
+
+  const [retry, open] = actions.children;
+  assert.equal(retry.tagName, "button");
+  assert.equal(retry.textContent, "Retry");
+  assert.equal(open.textContent, "Check on rep.tf ↗");
+  assert.equal(open.href, "https://rep.tf/76561198000000000");
+  assert.equal(open.target, "_blank");
+  assert.equal(open.rel, "noopener noreferrer");
+});
+
+// Reported in a bug ticket: an error answer from rep.tf ({success: false},
+// no site checked) showed a green "No bans found".
+test("REGRESSION: steamLinks shows the amber 'didn't finish' banner, not green, when rep.tf answers without checking anything", async () => {
+  const { buttonsEl, setSendMessageImpl } = installGlobals({ hostHtml: VALID_HOST_HTML });
+  setSendMessageImpl(async () => ({ ok: true, data: { success: false, message: "Rate limited" } }));
+
+  await quietly(async () => {
+    steamLinks();
+    await flush();
+  });
+
+  const banner = buttonsEl.children[6];
+  assert.equal(banner.children[0].textContent, "⚠ Ban check didn't finish");
+  assert.ok(banner.style.cssText.includes(AMBER));
+  assert.doesNotMatch(banner.style.cssText, /#2ecc71/);
+});
+
+test("Retry runs the check again, even while automatic checks are paused, and the banner shows the new result", async () => {
+  const pausedUntil = Date.now() + 60 * 60 * 1000;
+  const { buttonsEl, setSendMessageImpl } = installGlobals({
+    hostHtml: VALID_HOST_HTML,
+    // Three failures in a row: automatic checks paused for a while.
+    storage: { repTfFailureBackoff: { consecutiveFailures: 3, cooldownUntil: pausedUntil } },
+  });
+  let calls = 0;
+  setSendMessageImpl(async () => {
+    calls++;
+    return { ok: true, data: { success: true, steamBans: { banned: "good" } } };
+  });
+
+  steamLinks();
+  await flush();
+
+  const banner = buttonsEl.children[6];
+  assert.equal(calls, 0, "paused: no automatic request");
+  assert.equal(banner.children[0].textContent, "⚠ Ban check didn't finish");
+  const resumesAt = new Date(pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  assert.equal(
+    banner.children[1].textContent,
+    `Rep.TF failed several times in a row, so automatic ban checks are paused until ${resumesAt}. This account hasn't been checked.`
+  );
+
+  const [retry] = banner.children[2].children;
+  retry.click();
+  // Straight back to "Checking bans…", the Retry button gone, focus kept on the banner.
+  assert.equal(banner.children[0].textContent, "Checking bans…");
+  assert.equal(banner.children[2].children.length, 0);
+  assert.equal(banner.focusCalls, 1);
+
+  await flush();
+  assert.equal(calls, 1);
+  assert.equal(buttonsEl.children[6], banner, "updated in place, not replaced");
+  assert.equal(banner.children[0].textContent, "✓ No bans found");
+  assert.equal(banner.children[2].children.length, 0);
+});
+
+test("the paused line names the time checks resume, or 'for up to 3 hours' when that time isn't known", async () => {
+  const { repCheckNotFinishedDetail } = await import("../steamcommunity.com/steamLinks/content.js");
+  const now = Date.UTC(2026, 11, 3, 12, 0);
+  const until = now + 2 * 60 * 60 * 1000;
+  const time = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  assert.match(repCheckNotFinishedDetail("paused", until, now), new RegExp(`paused until ${time.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\. `));
+  const fallback = "Rep.TF failed several times in a row, so automatic ban checks are paused for up to 3 hours. This account hasn't been checked.";
+  for (const missing of [null, undefined, now - 1, "not a time", NaN]) {
+    assert.equal(repCheckNotFinishedDetail("paused", missing, now), fallback, String(missing));
+  }
+  // The other reasons have no time in them.
+  assert.equal(repCheckNotFinishedDetail("timeout", until, now), "Rep.TF didn't answer in time, so this account hasn't been checked for bans.");
+  assert.equal(repCheckNotFinishedDetail("<b>x</b>", until, now), "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.");
+});
+
+test("the amber banner's text matches tradeoffer.js's own copy", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { REP_CHECK_NOT_FINISHED_TITLE, REP_CHECK_NOT_FINISHED_DETAILS, REP_CHECK_PAUSED_FALLBACK } = await import("../steamcommunity.com/steamLinks/content.js");
+  const tradeOffer = readFileSync(new URL("../steamcommunity.com/tradeOffer/pages/tradeoffer.js", import.meta.url), "utf8");
+  for (const text of [REP_CHECK_NOT_FINISHED_TITLE, REP_CHECK_PAUSED_FALLBACK, ...Object.values(REP_CHECK_NOT_FINISHED_DETAILS)]) {
+    assert.ok(tradeOffer.includes(JSON.stringify(text)), text);
+  }
+  assert.deepEqual(Object.keys(REP_CHECK_NOT_FINISHED_DETAILS).sort(), ["failed", "paused", "timeout"]);
 });
 
 test("steamLinks shows a neutral 'Checking bans…' banner straight away, updated in place once rep.tf answers", async () => {
   const { buttonsEl, setSendMessageImpl } = installGlobals({ hostHtml: VALID_HOST_HTML });
-  setSendMessageImpl(async () => ({ ok: true, data: { success: true } }));
+  setSendMessageImpl(async () => ({ ok: true, data: { success: true, steamBans: { banned: "good" } } }));
 
   steamLinks();
 

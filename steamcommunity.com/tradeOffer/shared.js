@@ -348,15 +348,18 @@ const DEPS = (function() {
             // helpers for identifying items
             identifiers: {
                 /**
-                 * Gets the URL of a marker icon bundled with the extension
-                 * (images/icons/, drawn for it; its base URL comes from
-                 * extensionUrlBridge.js).
+                 * A marker icon drawn for the extension (images/icons/), as a
+                 * data: image of its embedded text (iconImages.js, loaded
+                 * before this file), never the extension's own address (see
+                 * iconImages.js on why). Fully percent-encoded, quotes
+                 * included, so it fits in an HTML attribute or a CSS url().
                  * @param {string} file - Icon file name, e.g. "spell.svg".
-                 * @returns {string} URL string
+                 * @returns {string} data: URL, or '' for an unknown icon.
                  */
                 getIconURL(file) {
-                    const extensionUrl = document.documentElement?.dataset?.tf2teExtensionUrl || '';
-                    return `${extensionUrl}images/icons/${file}`;
+                    const svg = (window.__tf2teIconImages__ || {})[file];
+                    if (!svg) return '';
+                    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg).replace(/'/g, '%27')}`;
                 },
                 /**
                  * The Killstreak tier of an item with "Killstreaks Active":
@@ -523,17 +526,15 @@ const DEPS = (function() {
                     }
                     
                     const {
-                        getEffectURL
+                        getEffectImage
                     } = shared.offers.unusual;
                     const { getIconURL } = shared.offers.identifiers;
                     const iconsEl = document.createElement('div');
                     const classes = [];
                     
                     if (attributes.effect) {
-                        const url = getEffectURL(attributes.effect);
-                        
                         itemEl.setAttribute('data-effect', attributes.effect);
-                        itemEl.style.backgroundImage = `url('${url}')`;
+                        itemEl.style.backgroundImage = getEffectImage(attributes.effect);
                         classes.push('unusual');
                     }
                     
@@ -617,6 +618,8 @@ const DEPS = (function() {
                 // PARTICLE_HOST_URL (a test keeps them equal).
                 bundledParticleIds: new Set(window.__tf2teBundledParticleIds__ || []),
                 particleHostUrl: 'https://tf2te-assets.allen0246.workers.dev/particles',
+                // Bundled effect ids already asked of effectImageBridge.js.
+                requestedEffectImages: new Set(),
                 /**
                  * Gets the effect value from an effect name. Own entries
                  * only: the name is description text, and a plain read
@@ -629,19 +632,27 @@ const DEPS = (function() {
                     return Object.prototype.hasOwnProperty.call(effectsMap, effectName) ? effectsMap[effectName] : undefined;
                 },
                 /**
-                 * Gets the 94 px tile image URL for an effect: the copy bundled
-                 * with the extension when there is one (its base URL comes from
-                 * extensionUrlBridge.js), otherwise our own host's.
+                 * The 94 px tile image for an effect, as a CSS image value to
+                 * use as is (not inside url()). For an effect bundled with
+                 * the extension: var(--tf2te-effect-{id}, none), after asking
+                 * effectImageBridge.js to fill that variable with a data:
+                 * image (it never gives the page the extension's own address,
+                 * see that file); until it's filled, the layer is empty.
+                 * Otherwise our own host's image.
                  * @param {number|string} value - Value of effect.
-                 * @returns {string} URL string
+                 * @returns {string} CSS <image> value
                  */
-                getEffectURL(value) {
-                    const { bundledParticleIds, particleHostUrl } = shared.offers.unusual;
-                    const extensionUrl = document.documentElement?.dataset?.tf2teExtensionUrl;
-                    if (extensionUrl && bundledParticleIds.has(Number(value))) {
-                        return `${extensionUrl}images/particles/94/${value}.png`;
+                getEffectImage(value) {
+                    const { bundledParticleIds, particleHostUrl, requestedEffectImages } = shared.offers.unusual;
+                    const id = Number(value);
+                    if (bundledParticleIds.has(id)) {
+                        if (!requestedEffectImages.has(id)) {
+                            requestedEffectImages.add(id);
+                            document.dispatchEvent(new CustomEvent('tf2te-effect-image-request', { detail: id }));
+                        }
+                        return `var(--tf2te-effect-${id}, none)`;
                     }
-                    return `${particleHostUrl}/94/${value}.png`;
+                    return `url('${particleHostUrl}/94/${value}.png')`;
                 }
             }
         }
@@ -985,18 +996,22 @@ window.__tf2te__ = {
         });
     } catch (e) {
         // Confirmed live: window.ActOnTradeOffer can already exist as a
-        // non-configurable property (e.g. a stale copy of this exact wrap
-        // left behind by an earlier injection of this same script into an
-        // already-open tab, or Steam's own page defining it that way) -
-        // Object.defineProperty throws in that case, and since this whole
-        // file is one top-level IIFE, an uncaught throw here would abort
-        // every synchronous statement after it for the rest of the script's
-        // own execution. Nothing else in this file runs after this block
-        // today, but that's exactly the kind of silent, hard-to-diagnose
-        // breakage this guards against for whatever gets added after it in
-        // the future. Losing the instant badge-refresh nicety is a fine
-        // trade for that.
-        console.warn('[TF2 Trading Enhancer] could not wrap ActOnTradeOffer:', e.message);
+        // non-configurable property, and Object.defineProperty throws then
+        // (an uncaught throw would abort the rest of this file's IIFE). The
+        // usual reason: Steam's page declares it as a plain top-level
+        // function, which JavaScript makes a non-configurable but still
+        // WRITABLE window property, so this threw on every load of such a
+        // page (reported as a console warning on first load). Assigning the
+        // wrapped function in place still catches every call that looks it
+        // up on window (Steam's own buttons included). Only a property that
+        // can't be written either is left unwrapped, losing just the instant
+        // badge refresh.
+        const descriptor = Object.getOwnPropertyDescriptor(window, 'ActOnTradeOffer');
+        if (descriptor && descriptor.writable && typeof current === 'function') {
+            window.ActOnTradeOffer = current;
+        } else {
+            console.warn('[TF2 Trading Enhancer] could not wrap ActOnTradeOffer:', e.message);
+        }
     }
 }());
 

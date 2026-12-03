@@ -76,6 +76,28 @@ export async function retryWithRateLimit(rateLimiter, fn, { onWaiting, maxReques
 }
 
 /*
+Reading the saved history, deciding, and saving the new slot are separate
+storage steps, so two calls running at once in a tab could both read the
+same history and both take the last free slot (reported in a bug ticket: 40
+calls at once all went through a 15-per-minute limit). Each limiter's
+storage key gets one queue here, so those steps run one call at a time; the
+waiting between tries stays outside it, so a call that has to wait (or is
+stopped) never holds up the others. Per tab only: two tabs can still
+overlap, which this doesn't try to solve.
+*/
+const storageQueues = new Map();
+
+function runInStorageQueue(storageKey, fn) {
+  const previous = storageQueues.get(storageKey) || Promise.resolve();
+  const run = previous.then(fn, fn);
+  storageQueues.set(
+    storageKey,
+    run.catch(() => {})
+  );
+  return run;
+}
+
+/*
 @description: Creates a sliding-window limiter whose request timestamps are
 persisted under storageKey. maxRequests is passed per call rather than fixed
 here, because one endpoint's budget can change at runtime (backpack.tf
@@ -156,14 +178,18 @@ export function createRateLimiter({ storageKey, windowMs, minIntervalMs } = {}) 
       for (;;) {
         if (cancelFlag?.cancelled) return false;
 
-        const timestamps = await getTimestamps();
-        const { ready, remainingMs } = computeWait(timestamps, maxRequests);
+        // Read, decide and reserve as one step (see runInStorageQueue).
+        const { ready, remainingMs } = await runInStorageQueue(storageKey, async () => {
+          const timestamps = await getTimestamps();
+          const wait = computeWait(timestamps, maxRequests);
+          if (wait.ready) {
+            timestamps.push(Date.now());
+            await saveTimestamps(timestamps);
+          }
+          return wait;
+        });
 
-        if (ready) {
-          timestamps.push(Date.now());
-          await saveTimestamps(timestamps);
-          return true;
-        }
+        if (ready) return true;
 
         await waitOutMs(remainingMs, onWaiting, cancelFlag);
         if (cancelFlag?.cancelled) return false;
@@ -187,8 +213,10 @@ export function createRateLimiter({ storageKey, windowMs, minIntervalMs } = {}) 
     */
     async reset(retryAfterMs, maxRequests) {
       const safeRetryAfterMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.min(retryAfterMs, windowMs)) : windowMs;
-      const anchor = Date.now() - windowMs + safeRetryAfterMs;
-      await saveTimestamps(new Array(maxRequests).fill(anchor));
+      await runInStorageQueue(storageKey, () => {
+        const anchor = Date.now() - windowMs + safeRetryAfterMs;
+        return saveTimestamps(new Array(maxRequests).fill(anchor));
+      });
     },
   };
 }

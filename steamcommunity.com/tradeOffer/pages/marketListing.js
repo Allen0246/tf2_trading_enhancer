@@ -58,16 +58,16 @@ item picture (or removes it, for no effect). The item layer keeps Steam's own
 size, position and repeat, read with ours removed. It is drawn as
 var(--bg-image), so it still follows React if the picture changes.
 */
-function setEffectLayer(picture, effectUrl) {
+function setEffectLayer(picture, effectImage) {
     picture.style.backgroundImage = '';
     picture.style.backgroundSize = '';
     picture.style.backgroundPosition = '';
     picture.style.backgroundRepeat = '';
-    if (!effectUrl) return;
+    if (!effectImage) return;
 
     const own = getComputedStyle(picture);
     const itemLayer = own.backgroundImage && own.backgroundImage !== 'none';
-    picture.style.backgroundImage = itemLayer ? `var(--bg-image), url('${effectUrl}')` : `url('${effectUrl}')`;
+    picture.style.backgroundImage = itemLayer ? `var(--bg-image), ${effectImage}` : effectImage;
     picture.style.backgroundSize = itemLayer ? `${own.backgroundSize}, contain` : 'contain';
     picture.style.backgroundPosition = itemLayer ? `${own.backgroundPosition}, center` : 'center';
     picture.style.backgroundRepeat = itemLayer ? `${own.backgroundRepeat}, no-repeat` : 'no-repeat';
@@ -94,7 +94,7 @@ sorting). React reuses a tile's elements for another listing, so each picture
 remembers which listing it was done for and is redone when that changes.
 */
 function showListingTileDetails(shared) {
-    const { getEffectValue, getEffectURL } = shared.offers.unusual;
+    const { getEffectValue, getEffectImage } = shared.offers.unusual;
 
     // On a non-English page the effect is read from each listing's English
     // description (see shared.english - the page's own is translated). By
@@ -135,7 +135,7 @@ function showListingTileDetails(shared) {
 
         const effectName = getListingEffectName(description);
         const effectId = effectName && getEffectValue(effectName);
-        setEffectLayer(picture, effectId ? getEffectURL(effectId) : null);
+        setEffectLayer(picture, effectId ? getEffectImage(effectId) : null);
     }
 
     // Until a tile with a listing shows up, the page may still turn out to be

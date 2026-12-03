@@ -12,6 +12,10 @@ for its order counts, see BUY_ORDER_TEXT_PATTERN); those are dropped. The
 decimal separator is whichever of "."/"," appears LAST, unless exactly three
 digits follow it: Steam prices carry two decimals or none, so "1,234" (a
 whole-unit currency such as ¥) is a thousands separator, not 1.234.
+
+Steam writes a whole euro amount as "12,--€": the dashes stand for the
+cents (",00"), so they're dropped rather than kept as currency text
+(reported in a bug ticket: shown back as "12.00--€").
 @returns: null if text has no recognizable digit run at all.
 */
 export function parsePriceParts(text) {
@@ -23,7 +27,8 @@ export function parsePriceParts(text) {
 
   const numericText = match[0].replace(/ /g, "");
   const prefix = cleaned.slice(0, match.index).trim();
-  const suffix = cleaned.slice(match.index + match[0].length).trim();
+  let suffix = cleaned.slice(match.index + match[0].length).trim();
+  if (/[.,]$/.test(numericText)) suffix = suffix.replace(/^-+\s*/, "");
 
   const lastDot = numericText.lastIndexOf(".");
   const lastComma = numericText.lastIndexOf(",");

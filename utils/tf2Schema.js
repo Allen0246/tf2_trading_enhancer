@@ -153,7 +153,12 @@ async function fetchFullSchema(apiKey) {
   let start = null;
   do {
     const page = await fetchSchemaItemsPage(apiKey, start);
-    if (!page) break;
+    // A failed request already throws (fetchJsonRelay). An answer with no
+    // item list throws too: stopping here instead (as this used to) cached
+    // the pages read so far as the whole schema for SCHEMA_CACHE_TTL_MS
+    // (reported in a bug ticket). Thrown, getSchemaMaps keeps the previous
+    // cache and the next lookup tries again.
+    if (!Array.isArray(page?.items)) throw new Error(`GetSchemaItems answered without items (start=${start})`);
 
     (page.items || []).forEach((item) => {
       if (!item.item_name || item.defindex == null) return;
@@ -201,7 +206,11 @@ async function fetchFullSchema(apiKey) {
   } while (start != null);
 
   const overview = await fetchSchemaOverview(apiKey);
-  (overview?.attribute_controlled_attached_particles || []).forEach((effect) => {
+  // Same as an items page above: no effect list would cache an empty one.
+  if (!Array.isArray(overview?.attribute_controlled_attached_particles)) {
+    throw new Error("GetSchemaOverview answered without the Unusual effect list");
+  }
+  overview.attribute_controlled_attached_particles.forEach((effect) => {
     if (!effect.name || effect.id == null) return;
 
     // Some effects have separate RED/BLU particle systems sharing one display

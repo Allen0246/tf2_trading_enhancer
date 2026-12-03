@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getBannedSiteLabels, getRepTfBans } from "../utils/repTfInfo.js";
+import { getBannedSiteLabels, getRepTfBans, lookUpRepTfBans } from "../utils/repTfInfo.js";
 
 // getRepTfBans is a thin wrapper around chrome.runtime.sendMessage's
 // FETCH_JSON relay, faked the same way tests/pricedb.test.js fakes it.
@@ -66,6 +66,36 @@ test("getRepTfBans returns null and warns when sendMessage itself throws", async
   }
 });
 
+// Reported in a bug ticket: an error answer from rep.tf read as a green
+// "No bans found", though nothing was checked.
+test("REGRESSION: getRepTfBans returns null when rep.tf answers without checking anything", async () => {
+  console.warn = () => {};
+  try {
+    for (const data of [
+      { success: false, message: "Rate limited" },
+      { success: true },
+      { success: true, steamBans: null, bptfBans: { banned: "" } },
+      null,
+      "error",
+    ]) {
+      installFakeChrome(async () => ({ ok: true, data }));
+      assert.equal(await getRepTfBans("76561198000000000"), null, JSON.stringify(data));
+    }
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("getRepTfBans accepts an answer where at least one site said good or bad", async () => {
+  for (const data of [
+    { success: true, steamBans: { banned: "good" }, bptfBans: null },
+    { bptfBans: { banned: "bad" } },
+  ]) {
+    installFakeChrome(async () => ({ ok: true, data }));
+    assert.deepEqual(await getRepTfBans("76561198000000000"), data);
+  }
+});
+
 test("getRepTfBans backs off after 3 consecutive failures, skipping sendMessage entirely on the 4th call", async () => {
   let calls = 0;
   installFakeChrome(async () => {
@@ -93,7 +123,7 @@ test("getRepTfBans's backoff resets on a success, so an isolated later failure d
   installFakeChrome(async () => {
     calls++;
     if (mode === "fail") return { ok: false, error: "boom" };
-    return { ok: true, data: { success: true } };
+    return { ok: true, data: { success: true, steamBans: { banned: "good" } } };
   });
   console.warn = () => {};
   try {
@@ -105,6 +135,62 @@ test("getRepTfBans's backoff resets on a success, so an isolated later failure d
     mode = "fail";
     await getRepTfBans("76561198000000000"); // only 1 consecutive failure now
     assert.equal(calls, 4); // not skipped - still under the 3-failure threshold
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+// --- lookUpRepTfBans: why a check didn't finish, so the banner can say it --
+
+test("lookUpRepTfBans says 'timeout' when rep.tf doesn't answer in time, instead of waiting forever", async () => {
+  installFakeChrome(() => new Promise(() => {})); // never answers
+  console.warn = () => {};
+  try {
+    assert.deepEqual(await lookUpRepTfBans("76561198000000000", { timeoutMs: 5 }), { status: "timeout" });
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("lookUpRepTfBans: 'ok' with the answer, 'failed' for an error or an answer that checked nothing", async () => {
+  const data = { success: true, steamBans: { banned: "good" } };
+  installFakeChrome(async () => ({ ok: true, data }));
+  assert.deepEqual(await lookUpRepTfBans("76561198000000000"), { status: "ok", bans: data });
+
+  console.warn = () => {};
+  try {
+    installFakeChrome(async () => ({ ok: false, error: "boom" }));
+    assert.deepEqual(await lookUpRepTfBans("76561198000000000"), { status: "failed" });
+    installFakeChrome(async () => ({ ok: true, data: { success: false } }));
+    assert.deepEqual(await lookUpRepTfBans("76561198000000000"), { status: "failed" });
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("lookUpRepTfBans says 'paused' after 3 failures in a row, and a forced check (Retry) still runs then", async () => {
+  let fail = true;
+  let calls = 0;
+  installFakeChrome(async () => {
+    calls++;
+    return fail ? { ok: false, error: "boom" } : { ok: true, data: { success: true, steamBans: { banned: "good" } } };
+  });
+  console.warn = () => {};
+  try {
+    const before = Date.now();
+    for (let i = 0; i < 3; i++) await lookUpRepTfBans("76561198000000000");
+    const paused = await lookUpRepTfBans("76561198000000000");
+    assert.equal(paused.status, "paused");
+    // When automatic checks resume: 3 hours after the third failure.
+    assert.ok(paused.until >= before + 3 * 60 * 60 * 1000 && paused.until <= Date.now() + 3 * 60 * 60 * 1000, String(paused.until));
+    assert.equal(calls, 3);
+
+    fail = false;
+    const forced = await lookUpRepTfBans("76561198000000000", { force: true });
+    assert.equal(forced.status, "ok");
+    assert.equal(calls, 4);
+    // A success ends the pause for automatic checks too.
+    assert.equal((await lookUpRepTfBans("76561198000000000")).status, "ok");
   } finally {
     console.warn = originalWarn;
   }

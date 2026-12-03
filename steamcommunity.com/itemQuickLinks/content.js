@@ -712,6 +712,21 @@ function resolveQualityFromActiveTile(tileEl) {
 }
 
 /*
+@description: Whether the selected TF2 item is an Unusual, for
+inventoryMarketActions (an Unusual's Market name has no effect in it, so its
+Market prices are for any effect). Read from the selected tile's Unusual
+quality color (resolveQualityFromActiveTile): Steam draws it the same in
+every language, and a Strange Unusual's tile shows the Unusual color too.
+The panel's "★ Unusual Effect:" line also counts, for a tile without a
+color (English pages only, where that line is in English).
+*/
+export function isSelectedItemUnusual(container) {
+  const tile = findActiveItemTile();
+  if (tile && resolveQualityFromActiveTile(tile) === "Unusual") return true;
+  return Boolean(container && findEffectName(container));
+}
+
+/*
 @description: Resolves the numeric Killstreak tier (0-3) from DOM signals
 only (Sheen/Killstreaker/"Killstreaks Active" presence), since Killstreak
 tier is an attribute layered on TOP of an item's own defindex, not something

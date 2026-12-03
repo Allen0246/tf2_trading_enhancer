@@ -18,6 +18,18 @@ import { readFileSync } from "node:fs";
 // sandbox (after shared.js) for tradeoffer.js's fn() to run at all without
 // throwing on that missing call.
 const sharedSrc = readFileSync(new URL("../steamcommunity.com/tradeOffer/shared.js", import.meta.url), "utf8");
+const iconImagesSrc = readFileSync(new URL("../steamcommunity.com/tradeOffer/iconImages.js", import.meta.url), "utf8");
+
+// The data: image shared.js's getIconURL makes of an embedded marker icon
+// (iconImages.js): what the slot items' markers and the summary show.
+const ICON_IMAGES = (() => {
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(iconImagesSrc, sandbox);
+  return sandbox.window.__tf2teIconImages__;
+})();
+const iconUrl = (file) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ICON_IMAGES[file]).replace(/'/g, "%27")}`;
+const countOf = (text, part) => text.split(part).length - 1;
 const overridesSrc = readFileSync(new URL("../steamcommunity.com/tradeOffer/pages/tradeSlotOverrides.js", import.meta.url), "utf8");
 const pageSrc = readFileSync(new URL("../steamcommunity.com/tradeOffer/pages/tradeoffer.js", import.meta.url), "utf8");
 
@@ -378,8 +390,7 @@ function loadTradeOfferPage({ effectsMap = { "Team Spirit": 6, "Burning Flames":
   const fakeDocument = {
     nodeType: "document",
     body: new FakeElement("body"),
-    // extensionUrlBridge.js's attribute, which the real page always has.
-    documentElement: Object.assign(new FakeElement("html"), { dataset: { tf2teExtensionUrl: "moz-extension://test/" } }),
+    documentElement: Object.assign(new FakeElement("html"), { dataset: {} }),
     head: new FakeElement("head"),
     createElement: (tag) => new FakeElement(tag),
     getElementById: (id) => elementsById.get(id) || null,
@@ -483,6 +494,7 @@ function loadTradeOfferPage({ effectsMap = { "Team Spirit": 6, "Burning Flames":
     },
   };
   vm.createContext(sandbox);
+  vm.runInContext(iconImagesSrc, sandbox); // before shared.js, as in the manifest
   vm.runInContext(sharedSrc, sandbox);
   vm.runInContext(overridesSrc, sandbox);
   vm.runInContext(pageSrc, sandbox);
@@ -736,11 +748,11 @@ test("never collapses items carrying a Strange Part/Killstreak Kit/Spell marker,
   const h = loadTradeOfferPage();
   const yourSlots = h.elementsById.get("your_slots");
   const partsItem1 = makeSlotItemEl({ assetid: "1", strange: true, marketHashName: "Strange Rocket Launcher" });
-  addTradeCustomizationIcon(partsItem1, "parts", "moz-extension://test/images/icons/strange-parts.svg");
+  addTradeCustomizationIcon(partsItem1, "parts", iconUrl("strange-parts.svg"));
   const partsItem2 = makeSlotItemEl({ assetid: "2", strange: true, marketHashName: "Strange Rocket Launcher" });
-  addTradeCustomizationIcon(partsItem2, "parts", "moz-extension://test/images/icons/strange-parts.svg");
+  addTradeCustomizationIcon(partsItem2, "parts", iconUrl("strange-parts.svg"));
   const ksItem = makeSlotItemEl({ assetid: "3", marketHashName: "Killstreak Rocket Launcher" });
-  addTradeCustomizationIcon(ksItem, "ks", "moz-extension://test/images/icons/killstreak-1.svg");
+  addTradeCustomizationIcon(ksItem, "ks", iconUrl("killstreak-1.svg"));
 
   const dupe1 = makeSlotWrapper(partsItem1);
   const dupe2 = makeSlotWrapper(partsItem2);
@@ -1560,9 +1572,9 @@ test("summarize never groups two items together if either carries a Strange Part
   const h = loadTradeOfferPage();
   const yourSlots = h.elementsById.get("your_slots");
   const itemA = makeSlotItemEl({ assetid: "101", strange: true, imgSrc: "https://example.com/rocket-launcher.png", marketHashName: "Strange Rocket Launcher" });
-  addTradeCustomizationIcon(itemA, "parts", "moz-extension://test/images/icons/strange-parts.svg");
+  addTradeCustomizationIcon(itemA, "parts", iconUrl("strange-parts.svg"));
   const itemB = makeSlotItemEl({ assetid: "102", strange: true, imgSrc: "https://example.com/rocket-launcher.png", marketHashName: "Strange Rocket Launcher" });
-  addTradeCustomizationIcon(itemB, "parts", "moz-extension://test/images/icons/strange-parts.svg");
+  addTradeCustomizationIcon(itemB, "parts", iconUrl("strange-parts.svg"));
   yourSlots.appendChild(itemA);
   yourSlots.appendChild(itemB);
   h.yourInv.rgInventory["101"] = { id: "101" };
@@ -1581,17 +1593,17 @@ test("summarize never groups two items together if either carries a Strange Part
   // Each renders its OWN real icon (not the wrench marker's image, which
   // getItemIconSrc must skip via closest('.icons')) as its background...
   assert.equal((html.match(/background-image: url\(https:\/\/example\.com\/rocket-launcher\.png\)/g) || []).length, 2);
-  assert.equal(html.includes("url(moz-extension://test/images/icons/strange-parts.svg)"), false);
+  assert.equal(html.includes(`url(${iconUrl("strange-parts.svg")})`), false);
   // ...plus its own bottom-left ".icons" wrench overlay, same markup shape
   // shared.js's own addAttributesToElement renders on the real slot item.
-  assert.equal((html.match(/<div class="icons"><img src="moz-extension:\/\/test\/images\/icons\/strange-parts\.svg" class="parts"\/><\/div>/g) || []).length, 2);
+  assert.equal(countOf(html, `<div class="icons"><img src="${iconUrl("strange-parts.svg")}" class="parts"/></div>`), 2);
 });
 
 test("summarize renders the Killstreak Kit icon (not the Strange Part one) for a killstreak-only item", () => {
   const h = loadTradeOfferPage();
   const yourSlots = h.elementsById.get("your_slots");
   const item = makeSlotItemEl({ assetid: "1", imgSrc: "https://example.com/rocket-launcher.png", marketHashName: "Killstreak Rocket Launcher" });
-  addTradeCustomizationIcon(item, "ks", "moz-extension://test/images/icons/killstreak-1.svg");
+  addTradeCustomizationIcon(item, "ks", iconUrl("killstreak-1.svg"));
   yourSlots.appendChild(item);
   h.yourInv.rgInventory["1"] = { id: "1" };
 
@@ -1601,7 +1613,7 @@ test("summarize renders the Killstreak Kit icon (not the Strange Part one) for a
 
   const html = h.getHtml("your_summary");
   assert.match(html, /background-image: url\(https:\/\/example\.com\/rocket-launcher\.png\)/);
-  assert.match(html, /<div class="icons"><img src="moz-extension:\/\/test\/images\/icons\/killstreak-1\.svg" class="ks" data-tier="1"\/><\/div>/);
+  assert.ok(html.includes(`<div class="icons"><img src="${iconUrl("killstreak-1.svg")}" class="ks" data-tier="1"/></div>`));
   assert.equal(html.includes('class="parts"'), false);
 });
 
@@ -1610,7 +1622,7 @@ test("summarize keeps each item's Killstreak tier icon", () => {
   const yourSlots = h.elementsById.get("your_slots");
   for (const [assetid, tier] of [["1", 3], ["2", 2]]) {
     const item = makeSlotItemEl({ assetid, imgSrc: `https://example.com/weapon-${assetid}.png`, marketHashName: "Killstreak Rocket Launcher" });
-    addTradeCustomizationIcon(item, "ks", `moz-extension://test/images/icons/killstreak-${tier}.svg`, tier);
+    addTradeCustomizationIcon(item, "ks", iconUrl(`killstreak-${tier}.svg`), tier);
     yourSlots.appendChild(item);
     h.yourInv.rgInventory[assetid] = { id: assetid };
   }
@@ -1621,8 +1633,8 @@ test("summarize keeps each item's Killstreak tier icon", () => {
 
   const html = h.getHtml("your_summary");
   // data-tier gives Professional's wider icon its width (shared.js's CSS).
-  assert.match(html, /images\/icons\/killstreak-3\.svg" class="ks" data-tier="3"/);
-  assert.match(html, /images\/icons\/killstreak-2\.svg" class="ks" data-tier="2"/);
+  assert.ok(html.includes(`${iconUrl("killstreak-3.svg")}" class="ks" data-tier="3"`));
+  assert.ok(html.includes(`${iconUrl("killstreak-2.svg")}" class="ks" data-tier="2"`));
 });
 
 test("summarize shows singular 'item' wording and no backpack.tf link for a single non-TF2-appid item", () => {
@@ -3533,38 +3545,106 @@ test("showRepCheckWarning renders a green all-clear banner when the partner isn'
 });
 
 // The banner shows a neutral "Checking bans…" state straight away and is
-// updated in place - a failed check stays neutral, never a green all-clear.
-test("showRepCheckWarning turns the neutral 'Checking bans…' banner into 'Ban check unavailable' (not green) when the check fails", async () => {
+// updated in place. A check that didn't finish turns amber, with why, a
+// Retry button and a rep.tf link: never a green all-clear, and never the
+// same look as a finished check.
+function startRepCheck() {
   const h = loadTradeOfferPage();
   const header = new FakeElement("div");
   h.docQueryRegistry.set(".trade_partner_header", header);
-
-  let requestId = null;
-  h.documentListeners["tf2te-resolve-rep-check-request"] = [
-    (evt) => (requestId = JSON.parse(evt.detail).requestId),
-  ];
-
+  const requests = [];
+  h.documentListeners["tf2te-resolve-rep-check-request"] = [(evt) => requests.push(JSON.parse(evt.detail))];
   h.run();
   const banner = header.children[0].children[0];
-  assert.equal(banner.children[0].textContent, "Checking bans…");
-  assert.ok(banner.style.cssText.includes("rgba(255, 255, 255, 0.25)"), "expected the neutral border");
+  const respond = async (payload) => {
+    const { requestId } = requests[requests.length - 1];
+    h.sandbox.document.dispatchEvent({ type: "tf2te-resolve-rep-check-response", detail: JSON.stringify({ requestId, ...payload }) });
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  return { h, header, banner, requests, respond };
+}
 
+async function quietly(fn) {
   const originalWarn = console.warn;
   console.warn = () => {};
   try {
-    h.sandbox.document.dispatchEvent({
-      type: "tf2te-resolve-rep-check-response",
-      detail: JSON.stringify({ requestId, error: "rep.tf unreachable" }),
-    });
-    await Promise.resolve();
-    await Promise.resolve();
+    await fn();
   } finally {
     console.warn = originalWarn;
   }
+}
+
+test("showRepCheckWarning turns the 'Checking bans…' banner amber, with Retry and a rep.tf link, when the check fails", async () => {
+  const { h, header, banner, respond } = startRepCheck();
+  assert.equal(banner.children[0].textContent, "Checking bans…");
+  assert.ok(banner.style.cssText.includes("rgba(255, 255, 255, 0.25)"), "expected the neutral border");
+  assert.equal(banner.getAttribute("role"), "status");
+
+  await quietly(() => respond({ error: "rep.tf lookup failed", reason: "failed" }));
 
   assert.equal(header.children[0].children[0], banner, "updated in place, not replaced");
-  assert.equal(banner.children[0].textContent, "Ban check unavailable");
+  const [title, detail, actions] = banner.children;
+  assert.equal(title.textContent, "⚠ Ban check didn't finish");
+  assert.equal(detail.textContent, "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.");
+  assert.ok(banner.style.cssText.includes("#f0b429"), "expected the amber border");
   assert.doesNotMatch(banner.style.cssText, /#2ecc71/);
+
+  const [retry, open] = actions.children;
+  assert.equal(retry.tagName, "BUTTON");
+  assert.equal(retry.textContent, "Retry");
+  assert.equal(open.textContent, "Check on rep.tf ↗");
+  assert.equal(open.href, `https://rep.tf/${h.PARTNER_STEAMID}`);
+  assert.equal(open.rel, "noopener noreferrer");
+});
+
+test("showRepCheckWarning says why the check didn't finish: paused, or an unknown reason read as failed", async () => {
+  const until = Date.now() + 2 * 60 * 60 * 1000;
+  const paused = startRepCheck();
+  await quietly(() => paused.respond({ error: "rep.tf lookup failed", reason: "paused", until }));
+  const time = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  assert.equal(
+    paused.banner.children[1].textContent,
+    `Rep.TF failed several times in a row, so automatic ban checks are paused until ${time}. This account hasn't been checked.`
+  );
+
+  const pausedNoTime = startRepCheck();
+  await quietly(() => pausedNoTime.respond({ error: "rep.tf lookup failed", reason: "paused" }));
+  assert.match(pausedNoTime.banner.children[1].textContent, /paused for up to 3 hours\. /);
+
+  const unknown = startRepCheck();
+  await quietly(() => unknown.respond({ error: "boom", reason: "<b>made up</b>" }));
+  assert.equal(unknown.banner.children[1].textContent, "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.");
+});
+
+test("showRepCheckWarning shows the amber 'didn't answer in time' banner when no answer comes at all", async () => {
+  const { h, banner } = startRepCheck();
+  await quietly(async () => {
+    while (banner.children[0].textContent === "Checking bans…" && h.timers.fireNextTimeout()) {
+      await Promise.resolve();
+    }
+    await Promise.resolve();
+  });
+  assert.equal(banner.children[0].textContent, "⚠ Ban check didn't finish");
+  assert.equal(banner.children[1].textContent, "Rep.TF didn't answer in time, so this account hasn't been checked for bans.");
+});
+
+test("Retry asks again with force (runs even while automatic checks are paused) and shows the new result in place", async () => {
+  const { header, banner, requests, respond } = startRepCheck();
+  assert.equal(requests[0].force, false);
+  await quietly(() => respond({ error: "rep.tf lookup failed", reason: "paused" }));
+
+  const [retry] = banner.children[2].children;
+  retry.dispatchEvent({ type: "click" });
+
+  assert.equal(banner.children[0].textContent, "Checking bans…");
+  assert.equal(banner.children[2].children.length, 0, "the Retry button goes away while checking");
+  assert.equal(requests[requests.length - 1].force, true);
+
+  await respond({ bannedSites: [] });
+  assert.equal(header.children[0].children[0], banner);
+  assert.equal(banner.children[0].textContent, "✓ No bans found");
+  assert.equal(banner.children[2].children.length, 0);
 });
 
 test("showRepCheckWarning does nothing (and doesn't throw) when the trade_partner_header element isn't present", () => {

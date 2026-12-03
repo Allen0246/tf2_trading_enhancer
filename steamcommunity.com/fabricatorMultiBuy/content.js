@@ -48,9 +48,21 @@ See #110.
 */
 import { pickContainer, getActiveInventoryAppId, readVisibleTitleText, findSteamId64, findLoggedInSteamId64 } from "../itemQuickLinks/content.js";
 import { createButtonLink } from "../shared/quickLinkButtons.js";
-import { decodeHtmlEntities, parsePriceParts, formatMinorUnits, currencyAffixesOf, fetchListingOrderBook, parseMarketPriceText } from "../shared/marketListingOrderBook.js";
+import {
+  decodeHtmlEntities,
+  parsePriceParts,
+  formatMinorUnits,
+  currencyAffixesOf,
+  fetchListingOrderBook,
+  parseMarketPriceText,
+  parseListingSearchFromPageHtml,
+} from "../shared/marketListingOrderBook.js";
 import { getWalletCurrencyId } from "../shared/walletCurrency.js";
 import { getScmLowestPriceText } from "../../utils/scmPricing.js";
+
+// Moved to ../shared/marketListingOrderBook.js (Quick Sell reads it too);
+// still exported here for this module's existing importers.
+export { parseListingSearchFromPageHtml };
 
 // Same TF2-only gate itemQuickLinks/content.js's own TF2_APP_ID applies -
 // Fabricators/Chemistry Sets and their required-inputs lists only ever exist
@@ -338,55 +350,11 @@ box on the listing page): no such listing means the name is safe; otherwise
 the cheapest non-craftable price is compared with the cheapest listing
 overall (see cheapestListingCraftability).
 */
-const NOT_USABLE_IN_CRAFTING_PATTERN = /\(\s*Not Usable in Crafting\s*\)/i;
 const NOT_USABLE_IN_CRAFTING_FILTER = "( Not Usable in Crafting )";
 // How many of the search's cheapest names are checked beyond the ones
 // needed. Each check is one or two Market page loads, and Steam rate-limits
 // those, so this stays small.
 const EXTRA_GENERIC_CANDIDATES = 4;
-
-/*
-@description: The listings out of a Market listing page's own data (see the
-note above). Pure, so it's testable without a fetch.
-@param {string} html - the listing page's HTML.
-@param {string} itemName - the page's item name; a query for another item
-on the same page is ignored.
-@returns {?{totalCount: number, listings: Array<{priceMinorUnits: number, currencyId: number, notUsableInCrafting: boolean}>}}
-null when the page has no such data (a changed page, an error page).
-*/
-export function parseListingSearchFromPageHtml(html, itemName) {
-  const match = /<script\b[^>]*\bid="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i.exec(String(html || ""));
-  if (!match) return null;
-  let queries;
-  try {
-    const queryData = JSON.parse(match[1])?.renderContext?.queryData;
-    queries = (typeof queryData === "string" ? JSON.parse(queryData) : queryData)?.queries;
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(queries)) return null;
-
-  const wanted = String(itemName || "").trim().toLowerCase();
-  for (const query of queries) {
-    const [kind, params] = Array.isArray(query?.queryKey) ? query.queryKey : [];
-    if (kind !== "market_item_search") continue;
-    if (String(params?.strItemName || "").trim().toLowerCase() !== wanted) continue;
-    const pages = query.state?.data?.pages;
-    if (!Array.isArray(pages) || pages.length === 0) continue;
-
-    const listings = pages
-      .flatMap((page) => (Array.isArray(page?.listings) ? page.listings : []))
-      .map((listing) => ({
-        priceMinorUnits: Number(listing?.unPrice) + Number(listing?.unFee),
-        currencyId: Number(listing?.eCurrency),
-        notUsableInCrafting: (listing?.description?.descriptions || []).some((line) => NOT_USABLE_IN_CRAFTING_PATTERN.test(String(line?.value || ""))),
-      }))
-      .filter((listing) => Number.isFinite(listing.priceMinorUnits));
-    const totalCount = Number(pages[0]?.total_count);
-    return { totalCount: Number.isFinite(totalCount) ? totalCount : listings.length, listings };
-  }
-  return null;
-}
 
 /*
 @description: Whether Steam's multibuy page would buy a craftable listing

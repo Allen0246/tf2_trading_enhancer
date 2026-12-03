@@ -442,6 +442,35 @@ test("editing the keys/metal/comment fields updates the SAME queue entry directl
   assert.equal(getRows()[0], row);
 });
 
+// Reported in a bug ticket: "1,55" ref (decimal comma, as typed in many
+// locales) was saved as 1, because parseFloat stops at the comma.
+test("REGRESSION: the metal field takes a decimal comma; keys stay whole numbers", async () => {
+  const { itemEls } = installPage({
+    items: [{ assetId: "1001" }],
+  });
+
+  const queue = listingQueue();
+  ctrlClick(itemEls[0]);
+  await flush();
+
+  const row = getRows()[0];
+  const keysInput = row.querySelector(".tf2te-lq-pricefield.keys").querySelector("input");
+  const metalInput = row.querySelector(".tf2te-lq-pricefield.metal").querySelector("input");
+
+  metalInput.value = "3,44";
+  metalInput.dispatchEvent({ type: "input" });
+  assert.equal(queue.get("1001").metal, 3.44);
+
+  metalInput.value = "1,55";
+  metalInput.dispatchEvent({ type: "input" });
+  assert.equal(queue.get("1001").metal, 1.55);
+
+  // backpack.tf only takes whole keys on a listing.
+  keysInput.value = "1,5";
+  keysInput.dispatchEvent({ type: "input" });
+  assert.equal(queue.get("1001").keys, 1);
+});
+
 test("REGRESSION: editing a row's keys/metal updates the footer total right away", async () => {
   const { itemEls } = installPage({
     items: [{ assetId: "1001" }],

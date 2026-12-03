@@ -309,7 +309,7 @@ test("automatically swaps the key button for the dropdown once a Steam API key i
     if (msg.url.includes("GetSchemaItems")) {
       return { ok: true, data: { result: { items: [{ item_name: "Bonk! Atomic Punch", defindex: 46, used_by_classes: ["Scout"] }], next: null } } };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
   await global.__triggerApiKeySaved();
@@ -334,7 +334,7 @@ test("inserts the dropdown BEFORE the search box (not after), cloning the refere
     if (msg.url.includes("GetSchemaItems")) {
       return { ok: true, data: { result: { items: [{ item_name: "Bonk! Atomic Punch", defindex: 46, used_by_classes: ["Scout"] }], next: null } } };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
 
@@ -444,7 +444,7 @@ test("inserts on a specific-War-Paint page (/war-paints/Mosaic), which has the s
         },
       };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
 
@@ -524,7 +524,7 @@ test("inserts an independent dropdown into EACH section on the page (e.g. 'Varia
         },
       };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
 
@@ -576,7 +576,7 @@ test("clicking a specific class option filters items, updates the visible label,
         },
       };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
 
@@ -634,7 +634,7 @@ function sniperOnlySchema(extraItems = []) {
         data: { result: { items: [{ item_name: "Sniper Rifle", defindex: 201, used_by_classes: ["Sniper"] }, ...extraItems], next: null } },
       };
     }
-    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+    if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
     return { ok: false };
   };
 }

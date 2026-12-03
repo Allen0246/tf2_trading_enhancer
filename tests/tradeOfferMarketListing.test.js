@@ -156,7 +156,7 @@ function loadMarketListingPage({
 } = {}) {
   FakeMutationObserver.instances = [];
   const listeners = {};
-  const dataset = { tf2teExtensionUrl: "moz-extension://test/" };
+  const dataset = {};
   const fakeDocument = {
     documentElement: { dataset, lang },
     createElement: (tag) => new TreeElement(tag),
@@ -400,7 +400,9 @@ function makeKillstreakListing(listingid, { sheen, killstreaker } = {}) {
 
 const EFFECTS = { "Silver Cyclone": 3010, "Mega Strike": 3011 };
 
-const BUNDLED_3010 = "url('moz-extension://test/images/particles/94/3010.png')";
+// A bundled effect's image is the CSS variable effectImageBridge.js fills with
+// a data: image (never the extension's own address).
+const BUNDLED_3010 = "var(--tf2te-effect-3010, none)";
 
 test("new Market page: puts each listing tile's Unusual effect under its picture as a second background layer", () => {
   const picture = makeTilePicture(makeListing("717899428255490194", "Silver Cyclone"));
@@ -447,7 +449,7 @@ test("new Market page: a tile React reuses for another listing gets that listing
 
   picture.setListing(makeListing("2", "Mega Strike"));
   observer.cb();
-  assert.equal(picture.style.backgroundImage, "var(--bg-image), url('moz-extension://test/images/particles/94/3011.png')");
+  assert.equal(picture.style.backgroundImage, "var(--bg-image), var(--tf2te-effect-3011, none)");
   // Steam's own values are read with ours removed, so layers don't pile up.
   assert.equal(picture.style.backgroundSize, "contain, contain");
 

@@ -4,8 +4,11 @@ import { findItemPicture, findNearestItemPicture, sharpEffectSize, showEffectBeh
 import { UNUSUAL_EFFECT_IDS } from "../utils/unusualEffectIds.js";
 import { PARTICLE_HOST_URL } from "../utils/particleImages.js";
 
-globalThis.chrome = { runtime: { getURL: (path) => `moz-extension://test/${path}` } };
-const bundled = (id) => `url("moz-extension://test/images/particles/94/${id}.png")`;
+// The bundled image is a CSS variable effectImageBridge.js fills with a data:
+// image, asked for with an event; never the extension's own address.
+const requestedEffects = [];
+globalThis.document = { dispatchEvent: (event) => requestedEffects.push([event.type, event.detail]) };
+const bundled = (id) => `var(--tf2te-effect-${id}, none)`;
 const hosted = (id, size) => `url("${PARTICLE_HOST_URL}/${size}/${id}.png")`;
 
 // Just enough DOM for the module: parentElement walking, querySelectorAll("img"),
@@ -88,10 +91,13 @@ test("shows the bundled 94 px effect at once, then the host's sharp one for the 
   const small = new El("img", "https://community.fastly.steamstatic.com/economy/image/abc/192fx192f");
   const large = new El("img", "https://community.fastly.steamstatic.com/economy/image/abc/360fx360f");
 
+  requestedEffects.length = 0;
   const smallDone = showEffectBehindPicture(small, "Orbiting Fire");
   const largeDone = showEffectBehindPicture(large, "Orbiting Fire");
   assert.equal(small.style.backgroundImage, bundled(ORBITING_FIRE));
   assert.equal(small.style.backgroundSize, "contain");
+  assert.deepEqual(requestedEffects[0], ["tf2te-effect-image-request", ORBITING_FIRE]);
+  assert.doesNotMatch(small.style.backgroundImage, /extension:\/\//);
 
   images.releaseAll();
   await Promise.all([smallDone, largeDone]);

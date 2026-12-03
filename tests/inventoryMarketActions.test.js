@@ -331,7 +331,7 @@ function installHappyPathGlobals(overrides = {}) {
   });
   globalThis.document.querySelectorAll = (sel) => (sel === '[id^="inventory_"]' ? [marker] : container.querySelectorAll(sel));
 
-  return { container, sellButton };
+  return { container, sellButton, activeItem };
 }
 
 function findActionsWrapper(container) {
@@ -463,6 +463,71 @@ test("builds the Quick Sell / Instant Sell / Bulk Sell buttons once the item nam
   assert.equal(instantSell.textContent, "Instant Sell");
   assert.equal(bulkSell.textContent, "Bulk Sell");
   assert.equal(statusEl.textContent, "");
+});
+
+// Reported in a bug ticket: Quick Sell undercut a different effect's listing.
+// An Unusual's Market name has no effect in it, so its Market is every effect
+// at once: no Quick Sell / Instant Sell / Bulk Sell, just a note saying why.
+// The tile's Unusual quality color (#8650ac) is the same in every Steam
+// language.
+function findUnusualNotice(container) {
+  return container.querySelectorAll(".tf2te-market-actions-notice").find((n) => /off for Unusuals/.test(n.textContent)) || null;
+}
+
+test("REGRESSION: a TF2 Unusual (tile in the Unusual color) gets no Quick Sell / Instant Sell / Bulk Sell, only a note", async () => {
+  let fetches = 0;
+  const { container, activeItem } = installHappyPathGlobals({
+    globalsOverrides: {
+      fetchImpl: async () => {
+        fetches++;
+        throw new Error("no Market page should load for an Unusual");
+      },
+    },
+  });
+  activeItem.setAttribute("style", "border-color: rgb(134, 80, 172);");
+
+  showInventoryMarketActions();
+  await flush();
+
+  assert.equal(findActionsWrapper(container), null);
+  assert.equal(container.querySelectorAll(".tf2te-quick-sell-button, .tf2te-instant-sell-button, .tf2te-bulk-sell-button").length, 0);
+  assert.match(findUnusualNotice(container).textContent, /^Quick Sell \/ Instant Sell \/ Bulk Sell are off for Unusuals/);
+  assert.equal(container.querySelectorAll(".tf2te-market-actions-loading").length, 0);
+  assert.equal(fetches, 0);
+
+  // Not rebuilt on a later observer run for the same selection.
+  const notice = findUnusualNotice(container);
+  showInventoryMarketActions();
+  await flush();
+  assert.equal(findUnusualNotice(container), notice);
+});
+
+test("an item whose tile is another quality's color (Strange) still gets Quick Sell / Instant Sell", async () => {
+  const { container, activeItem } = installHappyPathGlobals();
+  activeItem.setAttribute("style", "border-color: rgb(207, 106, 50);");
+
+  showInventoryMarketActions();
+  await flush();
+
+  const [buttonsRow, statusEl] = findActionsWrapper(container).children;
+  assert.deepEqual(
+    buttonsRow.children.map((b) => b.textContent),
+    ["Quick Sell", "Instant Sell", "Bulk Sell"]
+  );
+  assert.equal(statusEl.textContent, "");
+});
+
+test("an Unusual with no tile color is still caught by the panel's \"★ Unusual Effect:\" line", async () => {
+  const { container } = installHappyPathGlobals();
+  const effectLine = new FakeElement("div");
+  effectLine.textContent = "★ Unusual Effect: Burning Flames";
+  container.appendChild(effectLine);
+
+  showInventoryMarketActions();
+  await flush();
+
+  assert.equal(findActionsWrapper(container), null);
+  assert.ok(findUnusualNotice(container));
 });
 
 test("is idempotent for the same requestKey - a second run doesn't rebuild the block", async () => {
@@ -1071,8 +1136,173 @@ test("Quick Sell reads the item's own listing page and confirms 0.01 under the c
   await flush();
 
   assert.match(fetched[0], /^https:\/\/steamcommunity\.com\/market\/listings\/440\/[^?]+\?l=english$/);
-  assert.equal(confirmText, "Quick Sell this item for €1.26? You receive €1.10 after Steam's fee.");
+  assert.equal(confirmText, `Quick Sell "Rocket Launcher" for €1.26? You receive €1.10 after Steam's fee.`);
   assert.equal(capturedPrice, "110"); // the pre-fee amount market/sellitem/ expects
+});
+
+// Reported in a bug ticket: selecting another item while the price loaded
+// still popped up the confirm, over the other item's panel.
+test("REGRESSION: selecting another item while the price loads cancels the click: no confirm, nothing listed", async () => {
+  let activeItemRef = null;
+  let sellCalls = 0;
+  const { container, activeItem } = installHappyPathGlobals({
+    globalsOverrides: {
+      wrappedJSObject: { GetItemPriceFromTotal: (cents) => cents - 16, g_rgWalletInfo: {} },
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes("market/listings/")) {
+          // The user clicks another tile while this page loads.
+          activeItemRef.id = "440_2_999";
+          return listingResponse({ minSellCents: 127, maxBuyCents: 110 });
+        }
+        if (u.includes("market/sellitem")) sellCalls++;
+        return { ok: true, json: async () => ({ success: true }) };
+      },
+      confirmImpl: () => assert.fail("must not ask to sell after another item was selected"),
+    },
+  });
+  activeItemRef = activeItem;
+
+  showInventoryMarketActions();
+  await flush();
+  const wrapper = findActionsWrapper(container);
+  const [quickSell] = wrapper.children[0].children;
+  await quickSell.dispatchEvent({ type: "click" });
+  await flush();
+
+  assert.match(wrapper.children[1].textContent, /^Cancelled: another item was selected/);
+  assert.equal(sellCalls, 0);
+  assert.equal(quickSell.disabled, false);
+});
+
+// Reported in a bug ticket: Quick Sell found nothing to undercut in A$ (the
+// listing prices were only read as text for €/$/£/¥). The listing page's own
+// data has each price as a number with Steam's currency id (21 = AUD).
+test("REGRESSION: Quick Sell works in A$, from the listing page's own data", async () => {
+  let confirmText = null;
+  let capturedPrice = null;
+  const queryData = {
+    queries: [
+      {
+        state: { data: { pages: [{ total_count: 2, listings: [{ unPrice: 140, unFee: 15, eCurrency: 21 }, { unPrice: 150, unFee: 15, eCurrency: 21 }] }] } },
+        queryKey: ["market_item_search", { appid: 440, strItemName: "Rocket Launcher" }],
+      },
+    ],
+  };
+  const page =
+    `<div>3 requests to buy at <!-- -->A$ 1.40 or lower</div>` +
+    `<div><span><!-- -->A$ 1.55</span><button>Buy</button></div><div><span><!-- -->A$ 1.65</span><button>Buy</button></div>` +
+    `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: { queryData: JSON.stringify(queryData) } })}</script>`;
+  const { container } = installHappyPathGlobals({
+    globalsOverrides: {
+      wrappedJSObject: { GetItemPriceFromTotal: (cents) => cents - 20, g_rgWalletInfo: {} },
+      fetchImpl: async (url, options) => {
+        const u = String(url);
+        if (u.includes("market/listings/")) return { ok: true, text: async () => page };
+        if (u.includes("market/sellitem")) {
+          capturedPrice = new URLSearchParams(options.body).get("price");
+          return { ok: true, json: async () => ({ success: true }) };
+        }
+        throw new Error("unexpected url");
+      },
+      confirmImpl: (text) => {
+        confirmText = text;
+        return true;
+      },
+    },
+  });
+
+  showInventoryMarketActions();
+  await flush();
+  const [quickSell] = findActionsWrapper(container).children[0].children;
+  await quickSell.dispatchEvent({ type: "click" });
+  await flush();
+
+  assert.equal(confirmText, `Quick Sell "Rocket Launcher" for A$1.54? You receive A$1.34 after Steam's fee.`);
+  assert.equal(capturedPrice, "134");
+});
+
+// Reported in a bug ticket: in yen Quick Sell went to ¥149.99, but Steam
+// prices yen (and 11 other currencies) in whole units. The step is ¥1, and
+// whole amounts are written without decimals.
+function yenListingPage({ listings = [15000, 16000], buyOrderText = "¥ 140" } = {}) {
+  const queryData = {
+    queries: [
+      {
+        state: { data: { pages: [{ total_count: listings.length, listings: listings.map((cents) => ({ unPrice: cents - 1300, unFee: 1300, eCurrency: 8 })) }] } },
+        queryKey: ["market_item_search", { appid: 440, strItemName: "Rocket Launcher" }],
+      },
+    ],
+  };
+  const rows = listings.map((cents) => `<div><span><!-- -->¥ ${cents / 100}</span><button>Buy</button></div>`).join("");
+  return (
+    `<div>3 requests to buy at <!-- -->${buyOrderText} or lower</div>${rows}` +
+    `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: { queryData: JSON.stringify(queryData) } })}</script>`
+  );
+}
+
+function yenGlobals({ page, onConfirm, wallet } = {}) {
+  return {
+    wrappedJSObject: { GetItemPriceFromTotal: (cents) => cents - 1950, g_rgWalletInfo: wallet ?? {} },
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("market/listings/")) return { ok: true, text: async () => page };
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+    confirmImpl: (text) => {
+      onConfirm(text);
+      return true;
+    },
+  };
+}
+
+test("REGRESSION: Quick Sell in yen undercuts by ¥1, not ¥0.01, and writes whole yen without decimals", async () => {
+  let confirmText = null;
+  const { container } = installHappyPathGlobals({ globalsOverrides: yenGlobals({ page: yenListingPage(), onConfirm: (t) => (confirmText = t) }) });
+
+  showInventoryMarketActions();
+  await flush();
+  const [quickSell] = findActionsWrapper(container).children[0].children;
+  await quickSell.dispatchEvent({ type: "mouseenter" });
+  await flush();
+  assert.match(quickSell.title, /Right now: Lists at ¥149, 1 under the cheapest listing \(¥150\)\. You receive ¥129\.50 after Steam's fee\.$/);
+
+  await quickSell.dispatchEvent({ type: "click" });
+  await flush();
+  // The fee calculation's result keeps its decimals; whole amounts don't show any.
+  assert.equal(confirmText, `Quick Sell "Rocket Launcher" for ¥149? You receive ¥129.50 after Steam's fee.`);
+});
+
+test("the wallet currency Steam's own page gives decides whole units, and Instant Sell writes whole yen too", async () => {
+  let confirmText = null;
+  // No currency in the page's data: only the wallet says yen.
+  const textOnlyPage = `<div>3 requests to buy at <!-- -->¥ 140 or lower</div>`;
+  const { container } = installHappyPathGlobals({
+    globalsOverrides: yenGlobals({ page: textOnlyPage, wallet: { wallet_currency: 8 }, onConfirm: (t) => (confirmText = t) }),
+  });
+
+  showInventoryMarketActions();
+  await flush();
+  const [, instantSell] = findActionsWrapper(container).children[0].children;
+  await instantSell.dispatchEvent({ type: "click" });
+  await flush();
+  assert.equal(confirmText, `Instant Sell "Rocket Launcher" for ¥140? You receive ¥120.50 after Steam's fee.`);
+});
+
+test("rubles keep their kopecks (Steam doesn't treat RUB as whole units), and an unknown currency steps by 0.01", async () => {
+  for (const wallet of [{ wallet_currency: 5 }, {}]) {
+    let confirmText = null;
+    const page = `<div><span>3</span> for sale starting at <span>150,00 pуб.</span></div>`;
+    const { container } = installHappyPathGlobals({
+      globalsOverrides: { ...yenGlobals({ page, wallet, onConfirm: (t) => (confirmText = t) }), wrappedJSObject: { GetItemPriceFromTotal: (c) => c - 1950, g_rgWalletInfo: wallet } },
+    });
+    showInventoryMarketActions();
+    await flush();
+    const [quickSell] = findActionsWrapper(container).children[0].children;
+    await quickSell.dispatchEvent({ type: "click" });
+    await flush();
+    assert.equal(confirmText, `Quick Sell "Rocket Launcher" for 149.99pуб.? You receive 130.49pуб. after Steam's fee.`, JSON.stringify(wallet));
+  }
 });
 
 test("Instant Sell confirms at the highest buy order from the listing page", async () => {
@@ -1094,7 +1324,7 @@ test("Instant Sell confirms at the highest buy order from the listing page", asy
   await instantSell.dispatchEvent({ type: "click" });
   await flush();
 
-  assert.equal(confirmText, "Instant Sell this item for €1.10? You receive €0.96 after Steam's fee.");
+  assert.equal(confirmText, `Instant Sell "Rocket Launcher" for €1.10? You receive €0.96 after Steam's fee.`);
 });
 
 test("hovering adds the live price to each button's explanation; hover then click loads the listing page once", async () => {
@@ -1117,7 +1347,7 @@ test("hovering adds the live price to each button's explanation; hover then clic
   showInventoryMarketActions();
   await flush();
   const [quickSell, instantSell] = findActionsWrapper(container).children[0].children;
-  assert.match(quickSell.title, /0\.01 below the cheapest listing/);
+  assert.match(quickSell.title, /just below the cheapest listing on the Steam Market \(0\.01 less, or 1 less in a currency Steam prices in whole amounts/);
   assert.match(instantSell.title, /highest buy order/);
 
   await quickSell.dispatchEvent({ type: "mouseenter" });
@@ -1185,7 +1415,7 @@ test("REGRESSION: with the Market sorted another way, Quick Sell uses Steam's ow
 
   await quickSell.dispatchEvent({ type: "click" });
   await flush();
-  assert.equal(confirmText, "Quick Sell this item for 0.29€? You receive 0.27€ after Steam's fee.");
+  assert.equal(confirmText, `Quick Sell "Rocket Launcher" for 0.29€? You receive 0.27€ after Steam's fee.`);
 });
 
 test("with the Market sorted another way and no \"Starting at\" shown yet, Quick Sell refuses instead of guessing", async () => {

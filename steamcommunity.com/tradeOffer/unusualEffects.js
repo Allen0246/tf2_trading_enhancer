@@ -1,6 +1,6 @@
 /**
  * TF2 Unusual effect name -> particle id table, used by shared.js's own
- * shared.offers.unusual.getEffectValue/getEffectURL (which build the
+ * shared.offers.unusual.getEffectValue/getEffectImage (which build the
  * background-image effect icon shown on a hoverable Unusual item across every
  * steamcommunity.com page this bundle covers).
  *

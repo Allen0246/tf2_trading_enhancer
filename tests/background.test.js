@@ -43,6 +43,8 @@ const alarmCreateCalls = [];
 // fresh install). Empty for the initial import below.
 const existingAlarms = new Map();
 const messageListeners = [];
+const installedListeners = [];
+const startupListeners = [];
 const badgeCalls = [];
 const sendMessageCalls = [];
 const offscreenCalls = { hasDocument: false, createDocument: 0 };
@@ -71,6 +73,8 @@ globalThis.chrome = {
     getURL: fakeGetURL,
     getManifest: () => MANIFEST,
     onMessage: { addListener: (cb) => messageListeners.push(cb) },
+    onInstalled: { addListener: (cb) => installedListeners.push(cb) },
+    onStartup: { addListener: (cb) => startupListeners.push(cb) },
     sendMessage: async (msg) => {
       sendMessageCalls.push(msg);
     },
@@ -603,4 +607,68 @@ test("an existing alarm with a stale period is re-created with the current one",
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.deepEqual(alarmCreateCalls, [{ name: "tradeoffer-poll", periodInMinutes: 2 }]);
+});
+
+// Reported in a bug ticket: the background is unloaded when idle and woken by
+// any page's message, and every wake checked Steam's trade offers again,
+// however recent the last check was (its time was kept in memory only).
+async function wakeBackground(tag) {
+  await import(`../background.js?${tag}`);
+  for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("REGRESSION: a wake within 2 minutes of the last trade offer check doesn't check Steam again", async () => {
+  storage._store.steamApiKey = "KEY";
+  storage._store.lastTradeOfferPollAt = Date.now() - 30 * 1000;
+  const fetches = countSummaryFetches(5);
+  try {
+    await wakeBackground("recentWake");
+    assert.equal(fetches.n, 0);
+  } finally {
+    fetchOverride = null;
+    delete storage._store.lastTradeOfferPollAt;
+  }
+});
+
+test("a wake more than 2 minutes after the last check (or with none saved) checks Steam, and saves when", async () => {
+  storage._store.steamApiKey = "KEY";
+  const fetches = countSummaryFetches(5);
+  try {
+    storage._store.lastTradeOfferPollAt = Date.now() - 3 * 60 * 1000;
+    const before = Date.now();
+    await wakeBackground("oldWake");
+    assert.equal(fetches.n, 1);
+    assert.ok(storage._store.lastTradeOfferPollAt >= before, "the new check's time is saved");
+
+    delete storage._store.lastTradeOfferPollAt;
+    await wakeBackground("firstWake");
+    assert.equal(fetches.n, 2);
+
+    // A saved time in the future (the clock was changed) counts as old.
+    storage._store.lastTradeOfferPollAt = Date.now() + 60 * 60 * 1000;
+    await wakeBackground("futureWake");
+    assert.equal(fetches.n, 3);
+  } finally {
+    fetchOverride = null;
+    delete storage._store.lastTradeOfferPollAt;
+  }
+});
+
+test("an install/update/reload or a browser start checks right away, however recent the last check", async () => {
+  storage._store.steamApiKey = "KEY";
+  storage._store.lastTradeOfferPollAt = Date.now() - 10 * 1000;
+  const fetches = countSummaryFetches(5);
+  try {
+    await wakeBackground("installWake");
+    assert.equal(fetches.n, 0);
+    installedListeners.at(-1)();
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(fetches.n, 1);
+    startupListeners.at(-1)();
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(fetches.n, 2);
+  } finally {
+    fetchOverride = null;
+    delete storage._store.lastTradeOfferPollAt;
+  }
 });

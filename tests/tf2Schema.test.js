@@ -54,7 +54,7 @@ function fakeStorageLocal(initial = {}) {
 // GetSchemaOverview (single response). itemPages is keyed by the "start"
 // query param value each page expects to be called with (null for the first
 // page, matching fetchSchemaItemsPage's own `if (start != null)` guard).
-function makeSendMessage({ itemPages = [], overview = {} } = {}) {
+function makeSendMessage({ itemPages = [], overview = { attribute_controlled_attached_particles: [] } } = {}) {
   const calls = [];
   const sendMessage = async (msg) => {
     calls.push(msg);
@@ -112,7 +112,7 @@ test("recovers from a transient (503) GetSchemaItems failure via fetchJsonRelay'
     if (url.pathname.includes("GetSchemaItems")) {
       return { ok: true, data: { result: { items: [{ item_name: "Rocket Launcher", defindex: 18 }], next: null } } };
     }
-    return { ok: true, data: { result: {} } }; // GetSchemaOverview
+    return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } }; // GetSchemaOverview
   };
 
   globalThis.chrome = {
@@ -644,6 +644,49 @@ test("falls back to the existing stale cache if a fresh fetch fails", async () =
   };
 
   assert.equal(await getItemDefindex("Old Item"), 1);
+});
+
+// Reported in a bug ticket: an answer without items (or without the effect
+// list) ended the download early, and what was read so far was cached as the
+// whole schema for a week.
+test("REGRESSION: an items page or effect list missing from Steam's answer keeps the previous cache instead of caching a partial schema", async () => {
+  const previous = {
+    itemNameToDefindex: { "Old Item": 1, "Second Page Item": 2 },
+    defindexToItemName: { 1: "Old Item", 2: "Second Page Item" },
+    effectNameToId: { Nebula: 99 },
+    fetchedAt: 0, // stale: a fresh download is due
+    schemaShapeVersion: 999,
+  };
+  for (const [label, respond] of [
+    ["second items page without items", (url) => (url.searchParams.get("start") === "2" ? { ok: true, data: { result: { status: 15 } } } : null)],
+    ["no result at all", (url) => (url.searchParams.get("start") === "2" ? { ok: true, data: {} } : null)],
+    ["overview without the effect list", (url) => (url.pathname.includes("GetSchemaOverview") ? { ok: true, data: { result: {} } } : null)],
+  ]) {
+    __resetSchemaCacheForTests();
+    const storage = fakeStorageLocal({ steamApiKey: "KEY123", tf2SchemaCache: previous });
+    globalThis.chrome = {
+      storage: { local: storage },
+      runtime: {
+        sendMessage: async (msg) => {
+          const url = new URL(msg.url);
+          const special = respond(url);
+          if (special) return special;
+          if (url.pathname.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
+          const firstPage = url.searchParams.get("start") === null;
+          return { ok: true, data: { result: { items: [{ item_name: firstPage ? "Old Item" : "Second Page Item", defindex: firstPage ? 1 : 2, name: "X" }], next: firstPage ? 2 : null } } };
+        },
+      },
+    };
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+      // The second page's item is still found: the previous cache is used.
+      assert.equal(await getItemDefindex("Second Page Item"), 2, label);
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.equal(storage._store.tf2SchemaCache, previous, `${label}: nothing partial saved`);
+  }
 });
 
 test("second concurrent caller within the same in-flight fetch reuses the same schemaPromise instead of triggering a second fetch", async () => {

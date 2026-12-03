@@ -224,8 +224,14 @@ const TRADEOFFER_BADGE_COLOR = "#c0392b"; // matches Steam's own red notificatio
 // never chimes for offers that were already pending (see pollTradeOffers).
 const LAST_TRADEOFFER_COUNT_KEY = "lastKnownPendingTradeOfferCount";
 
-// When the last poll finished, and the poll in flight (if any). In memory
-// only: after the background is unloaded the next request simply polls.
+// When the last poll finished, and the poll in flight (if any). The time is
+// also saved (LAST_TRADEOFFER_POLL_AT_KEY): the background is unloaded when
+// idle (Firefox: after about 30s) and woken by any page's message, and each
+// wake used to poll Steam again however recent the last poll was (reported
+// in a bug ticket). A wake now polls only once the saved time is older than
+// the alarm's own period.
+const LAST_TRADEOFFER_POLL_AT_KEY = "lastTradeOfferPollAt";
+const TRADEOFFER_POLL_PERIOD_MINUTES = 2;
 let lastTradeOfferPollAt = 0;
 let tradeOfferPollInFlight = null;
 
@@ -241,8 +247,15 @@ async function refreshTradeOffersIfOlderThan(maxAgeMs) {
     return pollTradeOffers();
   }
   if (tradeOfferPollInFlight) return tradeOfferPollInFlight;
+  if (!lastTradeOfferPollAt) {
+    // Just woken: the last poll's time is only in storage.
+    const { [LAST_TRADEOFFER_POLL_AT_KEY]: saved } = await chrome.storage.local.get([LAST_TRADEOFFER_POLL_AT_KEY]);
+    if (Number.isFinite(saved)) lastTradeOfferPollAt = saved;
+    if (tradeOfferPollInFlight) return tradeOfferPollInFlight;
+  }
   const ageMs = Date.now() - lastTradeOfferPollAt;
-  if (ageMs < maxAgeMs) {
+  // A time in the future (the clock was changed) counts as old.
+  if (ageMs >= 0 && ageMs < maxAgeMs) {
     console.debug(`[TF2 Trading Enhancer] Trade offer check skipped: the last one was ${Math.round(ageMs / 1000)}s ago.`);
     return;
   }
@@ -255,6 +268,7 @@ async function pollTradeOffers() {
   tradeOfferPollInFlight = pollTradeOffersOnce().finally(() => {
     lastTradeOfferPollAt = Date.now();
     tradeOfferPollInFlight = null;
+    chrome.storage.local.set({ [LAST_TRADEOFFER_POLL_AT_KEY]: lastTradeOfferPollAt }).catch(() => {});
   });
   return tradeOfferPollInFlight;
 }
@@ -315,5 +329,12 @@ async function ensureRepeatingAlarm(name, periodInMinutes) {
 
 // 2 minutes feels timely for "you have a new trade offer" without leaning on
 // Steam's per-key rate limit.
-ensureRepeatingAlarm(TRADEOFFER_POLL_ALARM, 2);
-pollTradeOffers(); // don't make the badge wait a full interval after a fresh install/reload
+ensureRepeatingAlarm(TRADEOFFER_POLL_ALARM, TRADEOFFER_POLL_PERIOD_MINUTES);
+// Every wake runs this file again; only poll when the last poll is older than
+// the alarm's period (see LAST_TRADEOFFER_POLL_AT_KEY). A fresh install has
+// no saved time, so it polls right away.
+refreshTradeOffersIfOlderThan(TRADEOFFER_POLL_PERIOD_MINUTES * 60 * 1000);
+// An install, update or reload, and a browser start, always poll right away:
+// the badge starts out empty then, however recent the saved time is.
+chrome.runtime.onInstalled?.addListener(() => pollTradeOffers());
+chrome.runtime.onStartup?.addListener(() => pollTradeOffers());

@@ -9,7 +9,7 @@ exists at all).
 (async () => {
   if (!window.location.pathname.includes("/tradeoffer")) return;
 
-  const { getRepTfBans, getBannedSiteLabels } = await import(
+  const { lookUpRepTfBans, getBannedSiteLabels } = await import(
     chrome.runtime.getURL("utils/repTfInfo.js")
   );
 
@@ -25,7 +25,7 @@ exists at all).
 
   document.addEventListener(REQUEST_EVENT, async (event) => {
     const detail = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail;
-    const { requestId, steamid64 } = detail || {};
+    const { requestId, steamid64, force } = detail || {};
     if (requestId == null || handledRequestIds.has(requestId)) return;
     handledRequestIds.add(requestId);
 
@@ -34,18 +34,21 @@ exists at all).
     };
 
     try {
-      const bans = await getRepTfBans(steamid64);
-      // getRepTfBans returns null (never throws) when the lookup failed; that
-      // goes back as an error so tradeoffer.js shows no banner rather than a
-      // green "No bans found" for a check that didn't happen.
-      if (!bans) {
-        respond({ error: "rep.tf lookup failed" });
+      // force: a Retry click on the banner (see lookUpRepTfBans).
+      const result = await lookUpRepTfBans(steamid64, { force: force === true });
+      // A lookup that didn't finish goes back as an error with its reason
+      // ("timeout", "failed", "paused"), so tradeoffer.js shows the amber
+      // "didn't finish" banner rather than a green "No bans found" for a
+      // check that didn't happen.
+      if (result.status !== "ok") {
+        // until: when a pause ends, for the banner to say (see lookUpRepTfBans).
+        respond({ error: "rep.tf lookup failed", reason: result.status, until: result.until ?? null });
         return;
       }
-      respond({ bannedSites: getBannedSiteLabels(bans) });
+      respond({ bannedSites: getBannedSiteLabels(result.bans) });
     } catch (e) {
       console.warn("[TF2 Trading Enhancer] Trade offer rep check failed:", e);
-      respond({ error: e.message });
+      respond({ error: e.message, reason: "failed" });
     }
   });
 })();

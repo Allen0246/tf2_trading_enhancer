@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: 2026-11-03
+Last updated: 2026-12-03
 
 TF2 Trading Enhancer is a browser extension for Chrome and Firefox. This page explains what data it handles, where it goes, and what it doesn't do.
 
@@ -32,13 +32,13 @@ To show prices, links and checks, the extension calls these services directly fr
 
 On scrap.tf, stntrading.eu, mannco.store and posts.tf the extension only reads and adds to the pages you open; it sends nothing extra to them. Each of these services is governed by its own privacy policy.
 
-Unusual effect images: the small ones ship with the extension. The larger ones (shown behind an item's large picture), and the small ones of effects newer than your version of the extension, are loaded from the developer's own image host on Cloudflare. That is an ordinary image request, like any picture on a website: it carries no keys, account or browsing data, only what any image load reveals (your IP address and which image). The developer keeps no logs of these requests.
+Unusual effect images: the small ones ship with the extension. The larger ones (shown behind an item's large picture), and the small ones of effects newer than your version of the extension, are loaded from the developer's own image host on Cloudflare. That is an ordinary image request, like any picture on a website: it carries no keys or account data, only what any image load reveals: your IP address, which image, your browser's name and version, and the website you're on (just the site, such as steamcommunity.com, not the page). The developer keeps no logs of these requests.
 
 ## What this extension does not do
 
 - No analytics or tracking of your browsing activity
 - No advertising, and no data sold or shared with advertisers
-- No accounts and no data collection: besides the services listed above and the image host, there is no server this extension talks to
+- No accounts, and nothing collected by the developer: besides the services listed above and the image host, there is no server this extension talks to
 
 ## Children's privacy
 

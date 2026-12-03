@@ -37,13 +37,48 @@ const linksInfo = [
   },
 ];
 
-// Neutral while the check runs or when it couldn't be done - only an actual
-// rep.tf answer gets red or green.
+/*
+Banner states: neutral while the check runs; amber ("warning") when it
+didn't finish, so an unchecked account never looks the same as a checked
+one; red or green only for a real rep.tf answer.
+*/
 const REP_CHECK_BANNER_COLORS = {
-  neutral: { border: "rgba(255, 255, 255, 0.25)", background: "rgba(255, 255, 255, 0.05)" },
-  banned: { border: "#e74c3c", background: "rgba(231, 76, 60, 0.15)" },
-  clean: { border: "#2ecc71", background: "rgba(46, 204, 113, 0.1)" },
+  neutral: { border: "rgba(255, 255, 255, 0.25)", background: "rgba(255, 255, 255, 0.05)", title: "#fff" },
+  warning: { border: "#f0b429", background: "rgba(240, 180, 41, 0.12)", title: "#ffc83d" },
+  banned: { border: "#e74c3c", background: "rgba(231, 76, 60, 0.15)", title: "#fff" },
+  clean: { border: "#2ecc71", background: "rgba(46, 204, 113, 0.1)", title: "#fff" },
 };
+
+/*
+What the amber banner says for each way the check can fail to finish (see
+utils/repTfInfo.js's lookUpRepTfBans). Same text as tradeoffer.js's own copy
+(a test keeps them equal; that file can't import this one).
+*/
+export const REP_CHECK_NOT_FINISHED_TITLE = "Ban check didn't finish";
+export const REP_CHECK_NOT_FINISHED_DETAILS = {
+  timeout: "Rep.TF didn't answer in time, so this account hasn't been checked for bans.",
+  failed: "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.",
+  paused: "Rep.TF failed several times in a row, so automatic ban checks are paused until {time}. This account hasn't been checked.",
+};
+
+// When the pause can't say its end time (an older stored pause, a clock
+// change), "until {time}" reads like this instead. Matches the 3h cooldown
+// in utils/repTfInfo.js.
+export const REP_CHECK_PAUSED_FALLBACK = "for up to 3 hours";
+
+/*
+@description: The amber banner's line for a check that didn't finish.
+"paused" names the time automatic checks resume (in the browser's own
+time format, e.g. "15:42"), or REP_CHECK_PAUSED_FALLBACK when the end time
+isn't a time still to come.
+*/
+export function repCheckNotFinishedDetail(reason, until = null, now = Date.now()) {
+  const text = REP_CHECK_NOT_FINISHED_DETAILS[reason] || REP_CHECK_NOT_FINISHED_DETAILS.failed;
+  if (!text.includes("{time}")) return text;
+  const ends = Number(until);
+  if (!Number.isFinite(ends) || ends <= now) return text.replace("until {time}", REP_CHECK_PAUSED_FALLBACK);
+  return text.replace("{time}", new Date(ends).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+}
 
 /*
 @description: Puts the banner into one of REP_CHECK_BANNER_COLORS' states.
@@ -55,9 +90,11 @@ titleText/detailText are always inserted as plain text, never HTML - rep.tf's
 own data is untrusted third-party content (see utils/repTfInfo.js's own
 note), and bannedSites (the only piece of that data used here) flows straight
 into detailText.
+@param {Element[]} [actions] - controls for the banner's own action row
+(only the amber state has any); the row is emptied otherwise.
 */
-function setRepCheckBanner(banner, state, titleText, detailText) {
-  const { border, background } = REP_CHECK_BANNER_COLORS[state];
+function setRepCheckBanner(banner, state, titleText, detailText, actions = []) {
+  const { border, background, title: titleColor } = REP_CHECK_BANNER_COLORS[state];
 
   banner.style.cssText = `
     flex-basis: 100%;
@@ -72,54 +109,113 @@ function setRepCheckBanner(banner, state, titleText, detailText) {
     line-height: 1.4;
     box-sizing: border-box;
     max-width: 480px;
+    outline: none;
   `;
 
-  const [title, detail] = banner.children;
+  const [title, detail, actionRow] = banner.children;
   title.textContent = titleText;
+  title.style.color = titleColor;
   detail.textContent = detailText;
+  for (const child of [...actionRow.children]) actionRow.removeChild(child);
+  for (const action of actions) actionRow.appendChild(action);
+  actionRow.style.cssText = actions.length ? "display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;" : "display: none;";
+}
+
+const ACTION_STYLE = `
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+`;
+
+/*
+@description: The amber banner's two ways forward: Retry (runs the check
+again, even while automatic checks are paused) and rep.tf's own page for
+this account.
+*/
+function buildNotFinishedActions(steamid64, onRetry) {
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Retry";
+  retry.style.cssText = `${ACTION_STYLE} border: 1px solid #f0b429; background: rgba(240, 180, 41, 0.25);`;
+  retry.addEventListener("click", onRetry);
+
+  const open = document.createElement("a");
+  open.href = `https://rep.tf/${steamid64}`;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.textContent = "Check on rep.tf ↗";
+  open.style.cssText = `${ACTION_STYLE} border: 1px solid rgba(255, 255, 255, 0.3); background: transparent;`;
+
+  return [retry, open];
 }
 
 /*
-@description: Appends a rep.tf status banner into container straight away,
-in a neutral "Checking bans…" state, then updates it in place (so the page
-doesn't shift when the result lands) - a red caution banner if the profile is
-flagged "bad" on any site rep.tf aggregates, a green all-clear otherwise. A
-clean profile still gets a banner (a green tick is useful information, not
-just an unflagged default); a failed lookup stays neutral ("unavailable"),
-never a green "No bans found" for a check that didn't happen.
+@description: Runs the rep.tf check into an existing banner: "Checking
+bans…" first, then a red caution banner if the profile is flagged "bad" on
+any site rep.tf aggregates, a green all-clear otherwise. A clean profile
+still gets a banner (a green tick is useful information, not just an
+unflagged default). A check that didn't finish (no answer in time, an
+error, or checks paused) turns amber with the reason, a Retry button and a
+rep.tf link, never a green "No bans found" for a check that didn't happen.
+@param {boolean} [options.force] - a Retry click (see lookUpRepTfBans).
 */
-async function showRepCheckStatus(container, steamid64) {
-  const banner = document.createElement("div");
-  banner.appendChild(document.createElement("strong"));
-  banner.appendChild(document.createElement("div"));
+async function runRepCheck(banner, steamid64, { force = false } = {}) {
   setRepCheckBanner(banner, "neutral", "Checking bans…", "Looking this account up on Rep.TF.");
-  container.appendChild(banner);
 
-  const showUnavailable = () => {
-    setRepCheckBanner(banner, "neutral", "Ban check unavailable", "Couldn't reach Rep.TF. Use the rep.tf button to check manually.");
-  };
-
-  let bannedSites;
+  let result;
+  let getBannedSiteLabels;
   try {
-    const { getRepTfBans, getBannedSiteLabels } = await import(chrome.runtime.getURL("utils/repTfInfo.js"));
-    const bans = await getRepTfBans(steamid64);
-    // null means the lookup itself failed (or is in its failure cooldown).
-    if (!bans) {
-      showUnavailable();
-      return;
-    }
-    bannedSites = getBannedSiteLabels(bans);
+    const repTf = await import(chrome.runtime.getURL("utils/repTfInfo.js"));
+    getBannedSiteLabels = repTf.getBannedSiteLabels;
+    result = await repTf.lookUpRepTfBans(steamid64, { force });
   } catch (e) {
     console.warn("[TF2 Trading Enhancer] Rep check failed:", e.message);
-    showUnavailable();
+    result = { status: "failed" };
+  }
+
+  if (result.status !== "ok") {
+    const detail = repCheckNotFinishedDetail(result.status, result.until);
+    const onRetry = () => {
+      // The Retry button goes away with the amber state; focus stays on the
+      // banner instead of dropping to the page, and its role="status" reads
+      // out the new result.
+      banner.focus?.({ preventScroll: true });
+      runRepCheck(banner, steamid64, { force: true });
+    };
+    setRepCheckBanner(banner, "warning", `⚠ ${REP_CHECK_NOT_FINISHED_TITLE}`, detail, buildNotFinishedActions(steamid64, onRetry));
     return;
   }
 
+  const bannedSites = getBannedSiteLabels(result.bans);
   if (bannedSites.length > 0) {
     setRepCheckBanner(banner, "banned", "⚠ Potential scammer", `Banned at the following sites: ${bannedSites.join(", ")}`);
   } else {
     setRepCheckBanner(banner, "clean", "✓ No bans found", "Not banned at any site according to Rep.TF.");
   }
+}
+
+/*
+@description: Appends the rep.tf status banner into container straight away
+and runs the check into it (see runRepCheck). Updated in place, so the page
+doesn't shift when the result lands.
+*/
+async function showRepCheckStatus(container, steamid64) {
+  const banner = document.createElement("div");
+  // Announces each new state to screen readers (polite: never interrupts).
+  banner.setAttribute("role", "status");
+  // Focusable from script only, for Retry (see runRepCheck).
+  banner.tabIndex = -1;
+  banner.appendChild(document.createElement("strong"));
+  banner.appendChild(document.createElement("div"));
+  banner.appendChild(document.createElement("div"));
+  container.appendChild(banner);
+  await runRepCheck(banner, steamid64);
 }
 
 // Profile subpages where the header markup this feature relies on

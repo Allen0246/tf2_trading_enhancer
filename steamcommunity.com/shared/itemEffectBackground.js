@@ -15,7 +15,7 @@ host's 188 or 380 px image (utils/particleImages.js). The 94 px copy bundled
 with the extension shows right away while that loads, and stays if it fails.
 */
 import { UNUSUAL_EFFECT_IDS } from "../../utils/unusualEffectIds.js";
-import { bundledParticleUrl, hostedParticleUrl } from "../../utils/particleImages.js";
+import { bundledParticleImage, hostedParticleUrl } from "../../utils/particleImages.js";
 
 // The host's 188 px image up to this many device pixels wide, its 380 px one above.
 const SHARP_188_MAX_PX = 200;
@@ -81,9 +81,10 @@ export function findNearestItemPicture(el) {
   return null;
 }
 
-function setBackground(img, url) {
+// image: a CSS image value (bundledParticleImage's var(), or a url()).
+function setBackground(img, image) {
   Object.assign(img.style, {
-    backgroundImage: `url("${url}")`,
+    backgroundImage: image,
     backgroundSize: "contain",
     backgroundRepeat: "no-repeat",
     backgroundPosition: "center",
@@ -113,10 +114,10 @@ export async function showEffectBehindPicture(img, effectName) {
   }
 
   img.dataset.tf2teEffectId = wanted;
-  setBackground(img, bundledParticleUrl(effectId));
+  setBackground(img, bundledParticleImage(effectId));
 
   const sharpUrl = hostedParticleUrl(effectId, sharpEffectSize(pictureWidthPx(img), globalThis.devicePixelRatio || 1));
   if (!(await imageLoads(sharpUrl))) return; // the bundled image stays
   if (img.dataset.tf2teEffectId !== wanted) return; // another item was selected while this loaded
-  setBackground(img, sharpUrl);
+  setBackground(img, `url("${sharpUrl}")`);
 }

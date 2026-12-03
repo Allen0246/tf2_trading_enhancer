@@ -20,6 +20,16 @@ import { PARTICLE_HOST_URL } from "../utils/particleImages.js";
 // since the source itself has no module boundary to import().
 const sharedSrc = readFileSync(new URL("../steamcommunity.com/tradeOffer/shared.js", import.meta.url), "utf8");
 
+// The real embedded marker icons (iconImages.js, loaded before shared.js), and
+// the data: image shared.js's getIconURL makes of one.
+const ICON_IMAGES = (() => {
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(readFileSync(new URL("../steamcommunity.com/tradeOffer/iconImages.js", import.meta.url), "utf8"), sandbox);
+  return sandbox.window.__tf2teIconImages__;
+})();
+const iconDataUrl = (file) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ICON_IMAGES[file]).replace(/'/g, "%27")}`;
+
 // vm.createContext gives shared.js's code its own realm, with its own
 // Object/Array/etc prototypes distinct from this test file's own - so a
 // plain object/array RETURNED from sandboxed code fails assert.deepEqual's
@@ -85,12 +95,12 @@ class FakeCDelayedAJAXData {
 // window.ActOnTradeOffer wrapper) never leaks between tests, without needing
 // shared.js's own source to expose any test-only reset hook (it can't -
 // there's no module boundary to export one from).
-// extensionUrl: what extensionUrlBridge.js writes onto <html> (null = not set).
+// iconImages: what iconImages.js defines on window before shared.js runs.
 function loadShared({
   effectsMap = { "Burning Flames": 13 },
   initialActOnTradeOffer,
   bundledParticleIds = [13],
-  extensionUrl = "moz-extension://test/",
+  iconImages = ICON_IMAGES,
 } = {}) {
   const localStorageStore = {};
   const localStorage = {
@@ -109,7 +119,7 @@ function loadShared({
 
   const documentListeners = {};
   const fakeDocument = {
-    documentElement: { dataset: extensionUrl ? { tf2teExtensionUrl: extensionUrl } : {} },
+    documentElement: { dataset: {} },
     createElement: (tag) => new FakeElement(tag),
     dispatchEvent: (evt) => {
       (documentListeners[evt.type] || []).forEach((cb) => cb(evt));
@@ -127,6 +137,7 @@ function loadShared({
     location: { search: "" },
     __tf2teUnusualEffectsMap__: effectsMap,
     __tf2teBundledParticleIds__: bundledParticleIds,
+    __tf2teIconImages__: iconImages,
     CDelayedAJAXData: FakeCDelayedAJAXData,
   };
   if (initialActOnTradeOffer !== undefined) windowObj.ActOnTradeOffer = initialActOnTradeOffer;
@@ -370,7 +381,7 @@ test("the Killstreak marker shows one chevron per tier and carries its tier for 
     const itemEl = new FakeElement("div");
     DEPS.shared.offers.identifiers.addAttributesToElement(itemEl, { killstreak: tier });
     const ksEl = itemEl.children.find((c) => c.classList.contains("icons")).children[0];
-    assert.equal(ksEl.getAttribute("src"), `moz-extension://test/images/icons/killstreak-${tier}.svg`);
+    assert.equal(ksEl.getAttribute("src"), iconDataUrl(`killstreak-${tier}.svg`));
     assert.equal(ksEl.getAttribute("data-tier"), String(tier));
   }
 });
@@ -402,7 +413,7 @@ test("addAttributesToElement sets the effect background image + 'unusual' class,
   const el = new FakeElement("div");
   DEPS.shared.offers.identifiers.addAttributesToElement(el, { effect: 13 });
   assert.equal(el.getAttribute("data-effect"), "13");
-  assert.equal(el.style.backgroundImage, "url('moz-extension://test/images/particles/94/13.png')");
+  assert.equal(el.style.backgroundImage, "var(--tf2te-effect-13, none)");
   assert.equal(el.classList.contains("unusual"), true);
   assert.equal(el.hasAttribute("data-checked"), true);
 });
@@ -454,25 +465,33 @@ test("getEffectValue only finds effects that are in the table, not inherited obj
   assert.equal(DEPS.shared.offers.identifiers.getItemAttributes(item).effect, undefined);
 });
 
-test("getEffectURL uses the image bundled with the extension for a bundled effect id, string or number", () => {
-  const { DEPS } = loadShared({ bundledParticleIds: [6] });
-  assert.equal(DEPS.shared.offers.unusual.getEffectURL(6), "moz-extension://test/images/particles/94/6.png");
-  assert.equal(DEPS.shared.offers.unusual.getEffectURL("6"), "moz-extension://test/images/particles/94/6.png");
+// A bundled effect's image is a CSS variable effectImageBridge.js fills with
+// a data: image; the page never sees the extension's own address (Firefox's
+// per-install id, see that file).
+test("getEffectImage asks the bridge once per bundled effect and returns its CSS variable, string or number id", () => {
+  const { DEPS, documentListeners } = loadShared({ bundledParticleIds: [6] });
+  const requests = [];
+  documentListeners["tf2te-effect-image-request"] = [(event) => requests.push(event.detail)];
+  assert.equal(DEPS.shared.offers.unusual.getEffectImage(6), "var(--tf2te-effect-6, none)");
+  assert.equal(DEPS.shared.offers.unusual.getEffectImage("6"), "var(--tf2te-effect-6, none)");
+  assert.deepEqual(requests, [6]);
 });
 
-test("getIconURL points at the marker icons bundled with the extension", () => {
+test("getIconURL turns an embedded marker icon into a data: image that fits an HTML attribute or a CSS url()", () => {
   const { DEPS } = loadShared({});
-  assert.equal(DEPS.shared.offers.identifiers.getIconURL("spell.svg"), "moz-extension://test/images/icons/spell.svg");
+  const url = DEPS.shared.offers.identifiers.getIconURL("spell.svg");
+  assert.equal(url, iconDataUrl("spell.svg"));
+  assert.match(url, /^data:image\/svg\+xml;charset=utf-8,%3Csvg/);
+  assert.doesNotMatch(url, /["'<>\s]/);
+  assert.equal(DEPS.shared.offers.identifiers.getIconURL("unknown.svg"), "");
 });
 
-test("getEffectURL uses our own host for an effect newer than the bundled set", () => {
-  const { DEPS } = loadShared({ bundledParticleIds: [6] });
-  assert.equal(DEPS.shared.offers.unusual.getEffectURL(3243), `${PARTICLE_HOST_URL}/94/3243.png`);
-});
-
-test("getEffectURL uses our own host when the extension's URL isn't known (bridge didn't run)", () => {
-  const { DEPS } = loadShared({ bundledParticleIds: [6], extensionUrl: null });
-  assert.equal(DEPS.shared.offers.unusual.getEffectURL(6), `${PARTICLE_HOST_URL}/94/6.png`);
+test("getEffectImage uses our own host for an effect newer than the bundled set, and asks the bridge nothing", () => {
+  const { DEPS, documentListeners } = loadShared({ bundledParticleIds: [6] });
+  const requests = [];
+  documentListeners["tf2te-effect-image-request"] = [(event) => requests.push(event.detail)];
+  assert.equal(DEPS.shared.offers.unusual.getEffectImage(3243), `url('${PARTICLE_HOST_URL}/94/3243.png')`);
+  assert.deepEqual(requests, []);
 });
 
 // --- addAttributesToHoverItems -----------------------------------------
@@ -597,13 +616,9 @@ test("wraps window.ActOnTradeOffer even when Steam assigns it AFTER shared.js ha
   assert.equal(dispatched, 1);
 });
 
-test("doesn't throw (and just warns) when window.ActOnTradeOffer already exists as a non-configurable property", () => {
-  // Seen as an uncaught TypeError ("can't redefine non-configurable
-  // property") that aborted the rest of this file's own top-level IIFE -
-  // reproduced here by pre-defining the property as non-configurable before
-  // shared.js's own installActOnTradeOfferWrap IIFE runs, same as Steam's
-  // page (or a stale copy of this exact wrap left behind by re-injecting
-  // into an already-open tab) defining it that way ahead of us.
+// Runs shared.js in a sandbox whose window already has ActOnTradeOffer
+// defined with the given property descriptor, as Steam's page can leave it.
+function loadSharedWithActOnTradeOffer(descriptor) {
   const localStorageStore = {};
   const localStorage = {
     getItem: (k) => (k in localStorageStore ? localStorageStore[k] : null),
@@ -617,9 +632,13 @@ test("doesn't throw (and just warns) when window.ActOnTradeOffer already exists 
     },
   };
   const warnings = [];
+  const documentListeners = {};
   const fakeDocument = {
     createElement: (tag) => new FakeElement(tag),
-    dispatchEvent: () => true,
+    dispatchEvent: (event) => {
+      (documentListeners[event.type] || []).forEach((cb) => cb(event));
+      return true;
+    },
     addEventListener: () => {},
   };
   const windowObj = {
@@ -627,10 +646,7 @@ test("doesn't throw (and just warns) when window.ActOnTradeOffer already exists 
     __tf2teUnusualEffectsMap__: {},
     CDelayedAJAXData: FakeCDelayedAJAXData,
   };
-  Object.defineProperty(windowObj, "ActOnTradeOffer", {
-    configurable: false,
-    value: () => {},
-  });
+  Object.defineProperty(windowObj, "ActOnTradeOffer", descriptor);
   windowObj.window = windowObj;
 
   const sandbox = {
@@ -651,8 +667,45 @@ test("doesn't throw (and just warns) when window.ActOnTradeOffer already exists 
     },
   };
   vm.createContext(sandbox);
+  return { sandbox, warnings, documentListeners, run: () => vm.runInContext(sharedSrc, sandbox) };
+}
 
-  assert.doesNotThrow(() => vm.runInContext(sharedSrc, sandbox));
+// Reported live: "could not wrap ActOnTradeOffer: can't redefine
+// non-configurable property" on first load. Steam declares it as a plain
+// top-level function, which makes it a non-configurable but writable window
+// property, so it can't be redefined, only assigned.
+test("REGRESSION: wraps ActOnTradeOffer in place when Steam declared it as a top-level function (non-configurable, writable), without a warning", () => {
+  let calledWith = null;
+  const { sandbox, warnings, documentListeners, run } = loadSharedWithActOnTradeOffer({
+    configurable: false,
+    writable: true,
+    enumerable: true,
+    value: (id) => {
+      calledWith = id;
+      return "steam result";
+    },
+  });
+
+  assert.doesNotThrow(run);
+  assert.deepEqual(warnings, []);
+
+  let dispatched = 0;
+  documentListeners["tf2te-tradeoffer-acted-on"] = [() => dispatched++];
+  assert.equal(sandbox.window.ActOnTradeOffer("123"), "steam result");
+  assert.equal(calledWith, "123");
+  assert.equal(dispatched, 1);
+});
+
+test("doesn't throw (and just warns) when window.ActOnTradeOffer can't be redefined or written", () => {
+  // Seen as an uncaught TypeError ("can't redefine non-configurable
+  // property") that aborted the rest of this file's own top-level IIFE.
+  const { sandbox, warnings, run } = loadSharedWithActOnTradeOffer({
+    configurable: false,
+    writable: false,
+    value: () => {},
+  });
+
+  assert.doesNotThrow(run);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /could not wrap ActOnTradeOffer/);
   // Everything else shared.js sets up earlier in the same file still ran.

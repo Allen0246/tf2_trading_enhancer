@@ -259,7 +259,7 @@ async function flushAfterMutation() {
 
 const schemaMock = (items) => async (msg) => {
   if (msg.url.includes("GetSchemaItems")) return { ok: true, data: { result: { items, next: null } } };
-  if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: {} } };
+  if (msg.url.includes("GetSchemaOverview")) return { ok: true, data: { result: { attribute_controlled_attached_particles: [] } } };
   return { ok: false };
 };
 

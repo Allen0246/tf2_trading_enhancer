@@ -47,10 +47,11 @@ import {
   resolveRealItemName,
   getActiveInventoryAppId,
   readVisibleTitleText,
+  isSelectedItemUnusual,
 } from "../itemQuickLinks/content.js";
 import { resolveStatsAndClassifieds, createSteamMarketLink } from "../../utils/tf2StatsLinks/index.js";
 import { hasSteamApiKey } from "../../utils/tf2Schema.js";
-import { fetchListingOrderBook, formatMinorUnitsLike, parseMarketPriceText } from "../shared/marketListingOrderBook.js";
+import { fetchListingOrderBook, formatMinorUnitsLike, parseMarketPriceText, isWholeUnitCurrency } from "../shared/marketListingOrderBook.js";
 
 // Only TF2 needs (and gets) the schema/GetPlayerItems-backed item-identity
 // pipeline (resolveRealItemName/resolveTf2MarketHashName) - see this file's
@@ -183,9 +184,32 @@ function createOrderBookLoader(appId, marketHashName) {
   };
 }
 
-// 1 cent under the cheapest listing, never below Steam's 3 cent minimum.
-function quickSellTotalCents(lowestListingCents) {
-  return lowestListingCents > 3 ? lowestListingCents - 1 : 3;
+/*
+@description: One step under the cheapest listing: 0.01, or 1 whole unit in
+a currency Steam prices in whole units (see isWholeUnitCurrency; reported
+in a bug ticket: Quick Sell went to ¥149.99, which Steam doesn't take).
+Never below Steam's minimum: 3 cents, or 1 whole unit.
+*/
+function quickSellTotalCents(lowestListingCents, wholeUnits = false) {
+  const step = wholeUnits ? 100 : 1;
+  const minimum = wholeUnits ? 100 : 3;
+  return Math.max(lowestListingCents - step, minimum);
+}
+
+/*
+@description: The account's wallet currency id: Steam's own page value
+where this script can read it (Firefox), else the currency the listing
+page's data gives its prices in. null when neither says.
+*/
+function walletCurrencyIdFor(orderBook) {
+  let fromPage;
+  try {
+    fromPage = Number(window.wrappedJSObject?.g_rgWalletInfo?.wallet_currency);
+  } catch {
+    fromPage = NaN;
+  }
+  if (Number.isInteger(fromPage) && fromPage > 0) return fromPage;
+  return orderBook?.currencyId ?? null;
 }
 
 /*
@@ -224,37 +248,38 @@ Steam's own "Starting at" price from the panel instead (steamStartingAt, see
 readSteamStartingAt), and says so.
 @throws when neither tells the cheapest listing.
 */
-function quickSellPlan(orderBook, steamStartingAt = null) {
+function quickSellPlan(orderBook, steamStartingAt = null, currencyId = null) {
   const fromSteamPanel = !orderBook.lowestSellOrder && orderBook.listingsNotCheapestFirst;
   const lowest = fromSteamPanel ? steamStartingAt : orderBook.lowestSellOrder;
   if (!lowest) {
     if (fromSteamPanel) throw new Error(SORT_UNKNOWN_MESSAGE);
     return null;
   }
-  const buyerTotalCents = quickSellTotalCents(lowest.minorUnits);
-  const format = (cents) => formatMinorUnitsLike(lowest, cents);
+  const wholeUnits = isWholeUnitCurrency(currencyId);
+  const buyerTotalCents = quickSellTotalCents(lowest.minorUnits, wholeUnits);
+  const format = (cents) => formatMinorUnitsLike(lowest, cents, { wholeUnits });
   // At Steam's minimum it can't go under the cheapest listing, only match it.
-  const undercuts = buyerTotalCents === lowest.minorUnits - 1;
+  const undercuts = buyerTotalCents < lowest.minorUnits;
   const source = fromSteamPanel ? ", Steam's own \"Starting at\" price, since your Market sort isn't cheapest-first" : "";
   return {
     buyerTotalCents,
     format,
     summary: undercuts
-      ? `Lists at ${format(buyerTotalCents)}, 0.01 under the cheapest listing (${lowest.formatted}${source}).`
-      : `Lists at ${format(buyerTotalCents)}, Steam's minimum price (the cheapest listing is ${lowest.formatted}${source}).`,
+      ? `Lists at ${format(buyerTotalCents)}, ${wholeUnits ? "1" : "0.01"} under the cheapest listing (${format(lowest.minorUnits)}${source}).`
+      : `Lists at ${format(buyerTotalCents)}, Steam's minimum price (the cheapest listing is ${format(lowest.minorUnits)}${source}).`,
   };
 }
 
-function instantSellPlan(orderBook) {
+function instantSellPlan(orderBook, currencyId = null) {
   const highest = orderBook.highestBuyOrder;
   if (!highest) return null;
-  const format = (cents) => formatMinorUnitsLike(highest, cents);
+  const format = (cents) => formatMinorUnitsLike(highest, cents, { wholeUnits: isWholeUnitCurrency(currencyId) });
   const count = orderBook.buyOrderCount;
   const countText = count ? ` (${count} ${count === 1 ? "request" : "requests"} to buy at this price or lower)` : "";
   return {
     buyerTotalCents: highest.minorUnits,
     format,
-    summary: `Sells to the highest buy order, ${highest.formatted}${countText}.`,
+    summary: `Sells to the highest buy order, ${format(highest.minorUnits)}${countText}.`,
   };
 }
 
@@ -357,7 +382,7 @@ function findNativeSellButton(container) {
 // Hover text. Both create a Market listing (as Steam's own Sell does), so
 // both say what happens and that the mobile confirmation is still needed.
 const QUICK_SELL_TITLE =
-  "Quick Sell: lists this item 0.01 below the cheapest listing on the Steam Market, so it's the next one a buyer gets. It sells when someone buys it, not immediately. Confirm the listing in the Steam Mobile App.";
+  "Quick Sell: lists this item just below the cheapest listing on the Steam Market (0.01 less, or 1 less in a currency Steam prices in whole amounts, like ¥), so it's the next one a buyer gets. It sells when someone buys it, not immediately. Confirm the listing in the Steam Mobile App.";
 const INSTANT_SELL_TITLE =
   "Instant Sell: sells this item right away to the highest buy order. It's listed at exactly that buy order's price, so the two match as soon as you confirm it in the Steam Mobile App. Usually less than Quick Sell.";
 
@@ -377,10 +402,18 @@ function createActionButton(label, title, originalSellButton) {
 // Steam's own native "Sell" dialog would require.
 const LISTED_MESSAGE = "Listed! Confirm it in the Steam Mobile App's Confirmations section to finish.";
 
+const SELECTION_CHANGED_MESSAGE = "Cancelled: another item was selected while the price loaded. Select this one again to sell it.";
+
 /*
 @description: Shared click handler for both buttons - loads the order book,
-confirms with the user (showing the price AND what they'd receive after
-Steam's fee, not a blind yes/no), then submits.
+confirms with the user (naming the item, showing the price AND what they'd
+receive after Steam's fee, not a blind yes/no), then submits.
+
+The click belongs to the item selected when it was made (assetId). If
+another item is selected while the price loads, no confirm is shown: it
+would pop up over the other item's panel (reported in a bug ticket), so
+the click is cancelled instead.
+@param {string} confirmLabel - e.g. 'Quick Sell "Strange Rocket Launcher"'.
 @param {() => Promise<object>} loadOrderBook - see createOrderBookLoader.
 @param {(orderBook) => ?{buyerTotalCents, format}} planFor - see quickSellPlan;
 null means there's nothing to sell at.
@@ -398,6 +431,10 @@ function attachSellHandler(button, statusEl, appId, contextId, assetId, confirmL
       }
 
       const sellerPriceCents = await resolveSellerPriceCents(plan.buyerTotalCents);
+      if (findActiveAssetId() !== assetId) {
+        statusEl.textContent = SELECTION_CHANGED_MESSAGE;
+        return;
+      }
       const confirmText = `${confirmLabel} for ${plan.format(plan.buyerTotalCents)}? You receive ${plan.format(sellerPriceCents)} after Steam's fee.`;
       const confirmed = window.confirm(confirmText);
       if (!confirmed) {
@@ -496,18 +533,21 @@ function buildActionsBlock(originalSellButton, appId, contextId, assetId, market
   statusEl.style.marginLeft = `${-(originalSellButton.offsetWidth + 5)}px`;
 
   const loadOrderBook = createOrderBookLoader(appId, marketHashName);
+  // Named in the confirm by its Market name (the real item, not a Name Tag).
+  const itemLabel = `"${marketHashName}"`;
 
   const quickSellButton = createActionButton("Quick Sell", QUICK_SELL_TITLE, originalSellButton);
   quickSellButton.classList.add(QUICK_SELL_CLASS);
   // Read when used, not now: Steam fills in "Starting at" after the panel.
-  const quickSellPlanNow = (orderBook) => quickSellPlan(orderBook, readSteamStartingAt(originalSellButton));
-  attachSellHandler(quickSellButton, statusEl, appId, contextId, assetId, "Quick Sell this item", "No other listings to undercut.", loadOrderBook, quickSellPlanNow);
+  const quickSellPlanNow = (orderBook) => quickSellPlan(orderBook, readSteamStartingAt(originalSellButton), walletCurrencyIdFor(orderBook));
+  const instantSellPlanNow = (orderBook) => instantSellPlan(orderBook, walletCurrencyIdFor(orderBook));
+  attachSellHandler(quickSellButton, statusEl, appId, contextId, assetId, `Quick Sell ${itemLabel}`, "No other listings to undercut.", loadOrderBook, quickSellPlanNow);
   attachLivePriceHover(quickSellButton, QUICK_SELL_TITLE, "no other listings to undercut.", loadOrderBook, quickSellPlanNow);
 
   const instantSellButton = createActionButton("Instant Sell", INSTANT_SELL_TITLE, originalSellButton);
   instantSellButton.classList.add(INSTANT_SELL_CLASS);
-  attachSellHandler(instantSellButton, statusEl, appId, contextId, assetId, "Instant Sell this item", "No buy orders to sell to.", loadOrderBook, instantSellPlan);
-  attachLivePriceHover(instantSellButton, INSTANT_SELL_TITLE, "no buy orders to sell to.", loadOrderBook, instantSellPlan);
+  attachSellHandler(instantSellButton, statusEl, appId, contextId, assetId, `Instant Sell ${itemLabel}`, "No buy orders to sell to.", loadOrderBook, instantSellPlanNow);
+  attachLivePriceHover(instantSellButton, INSTANT_SELL_TITLE, "no buy orders to sell to.", loadOrderBook, instantSellPlanNow);
 
   // qty[]=250 only pre-fills Steam's own Sell Multiple page's quantity field -
   // that page lets the user freely edit it (down or up) before confirming
@@ -587,6 +627,27 @@ async function buildUnresolvedNotice() {
     ? "This item has been renamed, and its real identity couldn't be verified (a Steam Web API request failed) - reload the page to retry. Quick Sell / Instant Sell / Bulk Sell are hidden until then, since they'd otherwise be built from its renamed title, not the real item."
     : "This item has been renamed, and verifying its real identity needs a Steam Web API key - set one in the extension popup (toolbar icon → API Credentials → Steam Web API settings) to enable Quick Sell / Instant Sell / Bulk Sell for it.";
 
+  return notice;
+}
+
+/*
+@description: Shown INSTEAD OF all three buttons on a TF2 Unusual
+(isSelectedItemUnusual). Steam's Market name for an Unusual has no effect in
+it, so its Market is every effect at once: Quick Sell / Instant Sell would
+price it off another effect's listing or buy order (reported in a bug
+ticket), and Bulk Sell's Sell Multiple page would group different effects
+under one name at one price.
+*/
+const UNUSUAL_NOTICE_TEXT =
+  "Quick Sell / Instant Sell / Bulk Sell are off for Unusuals: the Steam Market lists them by name, not effect, so its prices are for any effect.";
+
+function buildUnusualNotice() {
+  const notice = document.createElement("span");
+  notice.className = NOTICE_CLASS;
+  notice.style.marginLeft = "5px";
+  notice.style.fontSize = "12px";
+  notice.style.color = "#8f98a0";
+  notice.textContent = UNUSUAL_NOTICE_TEXT;
   return notice;
 }
 
@@ -752,6 +813,14 @@ async function insertMarketActions() {
         if (container.dataset.tf2teMarketActionsRequestKey !== requestKey) return;
         removeExistingActionsUi(container);
         originalSellButton.insertAdjacentElement("afterend", notice);
+        return;
+      }
+
+      // No Market name lookup for an Unusual: none of the three buttons is
+      // offered for one (see buildUnusualNotice).
+      if (isSelectedItemUnusual(container)) {
+        removeExistingActionsUi(container);
+        originalSellButton.insertAdjacentElement("afterend", buildUnusualNotice());
         return;
       }
 
