@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 // pre-seeded fixture installed before import (not per-test) is the right
 // shape. Unlike marketplace.tf/mannco.store/gladiator.tf/pricedb.io (which
 // all search by name, needing no defindex at all), posts.tf needs a real
-// Valve defindex per item - see utils/tf2StatsLinks/index.js's own
-// buildPostsTfLink - so itemNameToDefindex has to actually cover every item
+// Valve defindex per item - see the link catalogue's
+// posts.tf section - so itemNameToDefindex has to actually cover every item
 // name these tests use.
 // Whether a Steam Web API key is "saved" (utils/linkButtonStates.js's
 // postsTfNeedsApiKey reads it); flipped per test.
@@ -47,7 +47,7 @@ globalThis.chrome = {
 };
 globalThis.fetch = async () => ({ json: async () => [] });
 
-const { addPostsTfButton } = await import("../backpack.tf/oldUI/addPostsTfButton/content.js");
+const { addPostsTfButton } = await import("../backpack.tf/classicUI/addPostsTfButton/content.js");
 
 // Same hand-rolled fake DOM as tests/addMarketplaceButtonOldUI.test.js (see
 // that file's own header comment for why this repo hand-rolls this instead
@@ -230,7 +230,7 @@ function getPostsTfButton(root) {
 }
 
 // Decodes a posts.tf search URL's own "q" param the same way
-// utils/tf2StatsLinks/index.js's buildPostsTfLink encodes it - see
+// the link catalogue's posts.tf section encodes it - see
 // tests/tf2StatsLinksIndex.test.js's own decodePostsTfQuery.
 function decodePostsTfQuery(href) {
   const b64 = new URL(href).searchParams.get("q");
@@ -393,7 +393,7 @@ test("sends craftable: false for a Non-Craftable item", async () => {
   assert.equal(query.u[0].craftable, false);
 });
 
-test("does not insert a button for a Killstreak Kit - not built yet, resolveStatsAndClassifieds' own postsTfHref is null for that item type", async () => {
+test("does not insert a button for a Killstreak Kit - posts.tf has no link for that item kind", async () => {
   installGlobals();
   const { content } = buildPopover({ itemName: "Professional Killstreak Eyelander Kit", quality: 6 });
   global.document = makeDocument([content]);

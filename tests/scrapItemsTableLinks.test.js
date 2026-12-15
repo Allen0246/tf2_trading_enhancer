@@ -317,18 +317,18 @@ test("resolves and renders every extra link, in the confirmed order (next BP, cl
   assert.equal(byLabel["Gladiator"], "https://gladiator.tf/sales?item=Rocket+Launcher");
   assert.match(byLabel["posts.tf"], /^https:\/\/posts\.tf\/posts\/search\/results\?q=/);
   assert.match(byLabel["MP"], /^https:\/\/marketplace\.tf\/browse\/tf2\?.*sterm=Rocket\+Launcher/);
-  assert.equal(byLabel["Mannco"], "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique");
+  assert.equal(byLabel["Mannco"], "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique&festivized=No+festivized&killstreak=No&warpaints=No+WarPaints");
   assert.equal(byLabel["STN"], "https://stntrading.eu/item/tf2/Rocket+Launcher");
   assert.match(byLabel["SCM"], /^https:\/\/steamcommunity\.com\/market\/listings\/440\/Rocket/);
 });
 
 // An Unusual's own STN link keeps the literal "Unusual" word AND inserts the
-// effect name - see ../scrap.tf/itemLinks/links.js's own buildStnTradingHref
+// effect name - see the stntrading.eu rule in ../utils/tf2StatsLinks/linkCatalogue.js
 // for the fuller writeup of that distinction. "Unusual Team Captain Burning
 // Flames" - the effect name baked into the raw text itself, same
 // confirmed-live shape tests/tf2StatsLinksIndex.test.js's own "dispatches to
 // the Unusual branch" test already uses - resolves
-// classifiedsFilters.effectName without needing a schema entry.
+// the identity's effectName without needing a schema entry.
 test("an Unusual row's STN link keeps 'Unusual' and inserts the effect name, unlike SCM's own effect-stripped listing name", async () => {
   const cell = fakeCell("Unusual Team Captain Burning Flames");
   const table = fakeTable([[null, fakeCell("Header")], [null, cell]]);

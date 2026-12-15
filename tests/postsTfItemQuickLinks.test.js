@@ -14,13 +14,17 @@ globalThis.chrome = {
         return {
           ...(savedSteamApiKey ? { steamApiKey: savedSteamApiKey } : {}),
           ...(sheenKillstreakerFilterOff ? { sheenKillstreakerFilterEnabled: false } : {}),
-          tf2SchemaCache: {
-            itemNameToDefindex: {},
-            defindexToItemName: {},
-            effectNameToId: {},
-            fetchedAt: Date.now(),
-            schemaShapeVersion: 4,
-          },
+          ...(schemaMissing
+            ? {}
+            : {
+                tf2SchemaCache: {
+                  itemNameToDefindex: {},
+                  defindexToItemName: {},
+                  effectNameToId: {},
+                  fetchedAt: Date.now(),
+                  schemaShapeVersion: 4,
+                },
+              }),
         };
       },
       async set() {},
@@ -56,6 +60,8 @@ let pricedbRateLimited = false;
 let pricedbRetryAfterMs;
 // Whether a Steam Web API key is "saved" (the effect key button reads it).
 let savedSteamApiKey = null;
+// No saved schema and no key: nothing can be looked up.
+let schemaMissing = false;
 // The popup's Sheen/Killstreaker filtering toggle, switched off.
 let sheenKillstreakerFilterOff = false;
 
@@ -360,6 +366,29 @@ test("adds next.backpack.tf/gladiator.tf/pricedb.io/stntrading.eu/marketplace.tf
 // pricedb.io's own slot now shows the shared loading state (label + spinner,
 // aria-busy) immediately and resolves independently, in place, once it comes
 // back.
+// posts.tf's modal title may drop an item's "The" (not confirmed live), so a
+// bare name without the schema can't tell whether its listing is "The X".
+test("with no schema, a bare Unique name's Steam Market button is the key hint instead of a listing that may not exist", async () => {
+  installGlobals();
+  schemaMissing = true;
+  __resetSchemaCacheForTests();
+  try {
+    const { modal } = buildModal({ itemName: "Team Captain", qualityName: "Unique" });
+    global.document = makeDocument([modal]);
+
+    itemQuickLinks();
+    await flush();
+
+    const hint = findStateButton("Steam Market", { needsKey: true });
+    assert.ok(hint, "expected the Steam Market key hint");
+    assert.match(hint.title, /Steam Market link needs a Steam Web API key/);
+    assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Team+Captain");
+  } finally {
+    schemaMissing = false;
+    __resetSchemaCacheForTests();
+  }
+});
+
 test("shows every other button immediately, with a loading pricedb.io slot, instead of waiting on pricedb.io's own (slower) lookup", async () => {
   installGlobals({ delayMs: 40 });
   const { modal } = buildModal({ itemName: "Rocket Launcher", qualityName: "Unique" });
@@ -606,7 +635,7 @@ test("strips a literal 'Strange ' word baked into a dual-quality item's own titl
   __resetSchemaCacheForTests();
 });
 
-test("still drops the baked-in 'Strange ' word even when nothing resolves the effect name at all (graceful degradation, no crash)", async () => {
+test("an effect nothing can resolve keeps 'Unusual' in the pricedb.io search (no crash; the key button below explains it)", async () => {
   installGlobals();
   // A synthetic effect id (never in the static table, and this file's own
   // default globals have no Steam Web API key configured for the schema
@@ -618,10 +647,13 @@ test("still drops the baked-in 'Strange ' word even when nothing resolves the ef
   itemQuickLinks();
   await flush();
 
-  // "Strange " is gone even though "Floral Growth" couldn't be resolved and
-  // separated out - not a perfect result, but no longer polluted by the
-  // stray "Strange " word either.
-  assert.equal(lastPricedbQuery, "Floral Growth Witch Doctor");
+  // The link catalogue's community name: with the effect unknown it keeps
+  // "Unusual", since the bare name exact-matches the plain item on pricedb.io
+  // on every site whose title doesn't carry the effect. posts.tf's title does
+  // ("Floral Growth" is the effect here), so this finds nothing; this page
+  // shows the "Add Steam Web API key" button in exactly this case, and with
+  // a key the effect resolves.
+  assert.equal(lastPricedbQuery, "Unusual Floral Growth Witch Doctor");
 });
 
 // REGRESSION for a live bug report: with no Steam Web API key configured

@@ -631,7 +631,7 @@ test("gladiator.tf searches '{Effect} {Item}' for an Unusual, without stntrading
 
 // Regression: without a key, resolveUnusualEffect had no way to even know
 // WHICH part of the raw title was the effect name, so the ENTIRE Unusual
-// branch bailed out with statsUnresolved - killing next.bp.tf/bp.tf stats,
+// branch bailed out unresolved - killing next.bp.tf/bp.tf stats,
 // marketplace.tf, mannco.store, posts.tf, and pricedb.io all at once, even
 // though most of them only actually need the effect NAME (not its numeric
 // id) to work at all. stntrading.eu's own item page already prints the name
@@ -719,6 +719,30 @@ test("resolves an Unusual's effect name from stntrading.eu's own '★ Unusual Ef
   assert.equal(allLinks.find((a) => a.textContent === "Get a Steam Web API key"), undefined, "the old warning box is gone");
 });
 
+test("an Unusual whose effect number can't be looked up keeps its stats and classifieds buttons, each to every effect and marked; no stats key prompt", async () => {
+  const { body } = buildStnPage({ title: "Unusual Some Brand New Effect Mean Captain" });
+  const effectLabel = new FakeElement("p");
+  effectLabel.append("★ Unusual Effect: Some Brand New Effect");
+  body.appendChild(effectLabel);
+  installDocument(body);
+  installBaseGlobals({ sendMessage: async () => ({ ok: false, error: "no network" }) });
+
+  await link2Backpack();
+  await flushMicrotasks();
+
+  const wrapper = body.querySelectorAll(".px-3")[0];
+  const statsLinks = wrapper.querySelectorAll("a").filter((a) => a.href?.includes("backpack.tf/stats"));
+  assert.deepEqual(
+    statsLinks.map((a) => a.href),
+    ["https://next.backpack.tf/stats/Unusual/Mean%20Captain/Tradable/Craftable", "https://backpack.tf/stats/Unusual/Mean%20Captain/Tradable/Craftable"]
+  );
+  const classifiedsLinks = wrapper.querySelectorAll("a").filter((a) => a.href?.includes("backpack.tf/classifieds"));
+  assert.equal(classifiedsLinks.length, 2);
+  assert.ok(classifiedsLinks.every((a) => !new URL(a.href).searchParams.has("particle")));
+  assert.ok([...statsLinks, ...classifiedsLinks].every((a) => a.dataset.tf2teEffectUnknown === "1"), "the effect-unknown mark");
+  assert.equal(findKeyHint(wrapper, "Set Steam API key for stats/classifieds"), undefined);
+});
+
 test("includes a posts.tf button, right after pricedb.io, once the item's schema defindex resolves", async () => {
   const { body } = buildStnPage({ title: "Rocket Launcher" });
   installDocument(body);
@@ -758,11 +782,11 @@ test("includes a posts.tf button, right after pricedb.io, once the item's schema
   assert.deepEqual(query.u[0], { defindex: 205, quality: 6, craftable: true });
 });
 
-// Regression: buildPostsTfLink needs the item's numeric defindex from the
+// Regression: posts.tf's link needs the item's numeric defindex from the
 // schema for EVERY item type it covers, unlike bp.tf/next.bp.tf's own
 // name-based stats URLs, which need no schema at all for a generic item -
 // confirmed live the user had no Steam Web API key configured, but
-// statsUnresolved stayed false the whole time since
+// the stats links never needed a key since
 // resolveStatsAndClassifieds genuinely resolved everything IT needed. See
 // link2Backpack's own postsTfUnresolved note.
 test("shows the 'needs a Steam Web API key' warning when only posts.tf fails to resolve, even though stats/classifieds/everything else worked fine", async () => {
@@ -784,7 +808,11 @@ test("shows the 'needs a Steam Web API key' warning when only posts.tf fails to 
   assert.equal(allLinks.find((a) => a.textContent === "posts.tf"), undefined, "posts.tf should be missing");
 
   // Only posts.tf needs the key here, so only posts.tf gets the key hint.
-  assert.ok(findKeyHint(wrapper, "posts.tf"), "expected posts.tf's key hint");
+  const postsTfHint = findKeyHint(wrapper, "posts.tf");
+  assert.ok(postsTfHint, "expected posts.tf's key hint");
+  // Confirmed live: the default amber key was invisible on the site's yellow
+  // button, so it takes the button's own dark text color here.
+  assert.equal(postsTfHint.children.at(-1).getAttribute("stroke"), "currentColor");
   assert.equal(findKeyHint(wrapper, "Set Steam API key for stats/classifieds"), undefined);
   assert.equal(allLinks.find((a) => a.textContent === "Get a Steam Web API key"), undefined, "the old warning box is gone");
 });
@@ -857,30 +885,6 @@ test("builds a mannco.store search with the resolved Unusual effect name, once a
   assert.equal(params.get("search"), "Troublemaker's Tossle Cap");
   assert.equal(params.get("quality"), "Unusual");
   assert.equal(params.get("effect"), "Burning Flames");
-});
-
-// REGRESSION for a live bug report: this file's own buildMannStoreHref
-// (duplicated from steamcommunity.com/shared/quickLinkButtons.js's own twin,
-// since a stntrading.eu content script can't reach that file - see this
-// function's own header note) used to assume a Decorated Weapon is only ever
-// Unique or Strange, confirmed live wrong via "Strange Unusual Professional
-// Killstreak Star Crossed Iron Bomber" - genuinely Unusual, with Strange just
-// an add-on tracking descriptor.
-test("builds a mannco.store search with Unusual quality for a Killstreak-attached Unusual Decorated Weapon, even though the raw title also says Strange", async () => {
-  const { body } = buildStnPage({ title: "Strange Unusual Professional Killstreak Star Crossed Iron Bomber (Factory New)" });
-  installDocument(body);
-  installBaseGlobals({
-    fetchImpl: async () => ({ json: async () => [{ name: "Star Crossed", defindex: 100 }] }),
-  });
-  global.chrome.runtime.getURL = (path) => path;
-
-  await link2Backpack();
-
-  const wrapper = body.querySelectorAll(".px-3")[0];
-  const mannStoreLink = wrapper.querySelectorAll("a").find((a) => a.textContent === "mannco.store");
-  const params = new URL(mannStoreLink.href).searchParams;
-  assert.equal(params.get("search"), "Iron Bomber");
-  assert.equal(params.get("quality"), "Unusual");
 });
 
 // --- click-to-copy on the item title ----------------------------------------
@@ -963,8 +967,8 @@ test("resolves a Strangifier's stats link once its target weapon is in the cache
       steamApiKey: "KEY",
       tf2SchemaCache: {
         // "Strangifier" itself (not just its target weapon) is now also
-        // needed for a full resolve - see buildPostsTfLink's own CORRECTION
-        // note: a plain Strangifier's posts.tf link is no longer excluded by
+        // needed for a full resolve - see the link catalogue's posts.tf
+        // rule: a plain Strangifier's posts.tf link is no longer excluded by
         // design, so a real, complete schema (which this fixture is meant to
         // simulate) would carry that entry too, same as it would for any
         // other plain item's own defindex.
@@ -986,33 +990,8 @@ test("resolves a Strangifier's stats link once its target weapon is in the cache
   assert.ok(bpStats);
 });
 
-// REGRESSION for a live bug report, with a real screenshot ("Widowmaker
-// Strangifier" on stntrading.eu's own item page): this file's own
-// buildMannStoreHref (duplicated from steamcommunity.com/shared/
-// quickLinkButtons.js's own twin) used to bail out to null unconditionally
-// for every target-item tool (filters.targetItemName set), even after that
-// shared twin already got a confirmed-live fix for exactly this case - it
-// just never got ported back into this file's own separate copy. No Steam
-// Web API key needed for this - resolveClassifiedsFilters' own target-tool
-// branch (and buildMannStoreHref itself) resolve synchronously, no schema
-// lookup involved (unlike the bp.tf/next.bp.tf stats links, which DO need
-// one - see the API-key-warning test above for that separate gap).
-test("builds a mannco.store search for a target-item tool (Strangifier), not just a null/missing button", async () => {
-  const { body } = buildStnPage({ title: "Widowmaker Strangifier" });
-  installDocument(body);
-  installBaseGlobals(); // no steamApiKey - shouldn't matter for this button
-
-  await link2Backpack();
-
-  const wrapper = body.querySelectorAll(".px-3")[0];
-  const mannStoreLink = wrapper.querySelectorAll("a").find((a) => a.textContent === "mannco.store");
-  assert.ok(mannStoreLink, "expected a mannco.store button for a Strangifier");
-  const params = new URL(mannStoreLink.href).searchParams;
-  assert.equal(params.get("search"), "Widowmaker Strangifier");
-});
-
-// REGRESSION for a live bug report: buildPostsTfLink (utils/tf2StatsLinks/
-// index.js) used to exclude EVERY target-item tool unconditionally, on the
+// REGRESSION for a live bug report: posts.tf's link (then built in
+// utils/tf2StatsLinks/index.js) used to exclude EVERY target-item tool unconditionally, on the
 // (too strong) claim that posts.tf has no search for them at all. Corrected
 // after decoding a REAL posts.tf URL off backpack.tf's own hover tooltip for
 // a different Strangifier - the payload was {"defindex":5661,"quality":6,

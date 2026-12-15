@@ -45,7 +45,7 @@ function camelCase(str) {
 // setProperty/getPropertyValue method pair real CSSStyleDeclaration objects
 // use for CUSTOM properties (--foo), which most code sets via
 // style.setProperty("--foo", ...) rather than bracket assignment - added for
-// backpack.tf/oldUI/listingQueue/content.js's own per-row quality-color
+// backpack.tf/classicUI/listingQueue/content.js's own per-row quality-color
 // custom property.
 function makeStyle() {
   return {

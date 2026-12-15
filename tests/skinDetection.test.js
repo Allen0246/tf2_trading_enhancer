@@ -73,7 +73,6 @@ test("detectSkin resolves a Decorated Weapon's skin/weapon split via the schema-
   assert.equal(result.skinName, "Necromanced");
   assert.equal(result.wearName, "Battle Scarred");
   assert.equal(result.textureId, 9001);
-  assert.equal(result.wearTierId, 5);
 });
 
 test("detectSkin identifies a standalone War Paint tool (ends in literal 'War Paint') and does not treat it as a Decorated Weapon", () => {
@@ -83,7 +82,6 @@ test("detectSkin identifies a standalone War Paint tool (ends in literal 'War Pa
     assert.equal(result.warPaintToolSkinName, "Dragon Slayer");
     assert.equal(result.warPaintToolWearName, "Factory New");
     assert.equal(result.warPaintToolQuality, "Decorated Weapon");
-    assert.equal(result.warPaintToolQualityId, "15");
     assert.equal(result.warPaintToolTextureId, 9002);
   });
 });
@@ -93,7 +91,6 @@ test("detectSkin strips a War Paint tool's own leading quality word before resol
   assert.equal(result.isWarPaintTool, true);
   assert.equal(result.warPaintToolSkinName, "Sideshow");
   assert.equal(result.warPaintToolQuality, "Strange");
-  assert.equal(result.warPaintToolQualityId, "11");
   assert.equal(result.warPaintToolTextureId, 9003);
 });
 
@@ -112,7 +109,6 @@ test("detectSkin strips the '★Unusual ' marker off a standalone War Paint tool
   assert.equal(result.warPaintToolTextureId, 9007);
   assert.equal(result.qualityName, "Unusual");
   assert.equal(result.warPaintToolQuality, "Unusual");
-  assert.equal(result.warPaintToolQualityId, "5");
   assert.equal(result.unusualEffectName, "Hot");
   // hasStrangeTracking is captured from the ORIGINAL (pre-promotion)
   // qualityName param, so it stays true even though qualityName itself now
@@ -146,7 +142,7 @@ test("detectSkin strips a plain (no Unusual marker) skin quality prefix and over
   assert.equal(result.qualityName, "Vintage");
   assert.equal(result.skinName, "Pink as Hell");
   assert.equal(result.weaponName, "Rocket Launcher");
-  assert.equal(result.wearTierId, 4);
+  assert.equal(result.wearName, "Well-Worn");
 });
 
 test("detectSkin falls back to findSkinNamePrefix when the exact skin name (with a duplicated weapon-name fragment baked in) doesn't match warpaints.json", async () => {
@@ -192,7 +188,6 @@ test("detectSkin recovers a Name-Tagged Decorated Weapon's skin via the scrap.tf
   assert.equal(result.skinName, "Necromanced");
   assert.equal(result.wearName, "Field-Tested");
   assert.equal(result.textureId, 9001);
-  assert.equal(result.wearTierId, 3);
   assert.equal(result.skinQualityName, "Strange");
   assert.equal(result.qualityName, "Strange");
 });

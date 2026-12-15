@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createQueue } from "../backpack.tf/oldUI/listingQueue/queue.js";
+import { createQueue } from "../backpack.tf/classicUI/listingQueue/queue.js";
 
 test("add() inserts an entry and emits 'add' with it", () => {
   const queue = createQueue();

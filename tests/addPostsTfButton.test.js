@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 // pre-seeded fixture installed before import (not per-test) is the right
 // shape. Unlike marketplace.tf/mannco.store (which search by name, needing
 // no defindex at all), posts.tf needs a real Valve defindex per item - see
-// utils/tf2StatsLinks/index.js's own buildPostsTfLink - so itemNameToDefindex
+// the link catalogue's posts.tf section - so itemNameToDefindex
 // has to actually cover every item name these tests use.
 // One shared object (not a fresh literal per get()): utils/tf2Schema.js
 // memoizes the first one it reads, so a test can add an item here to simulate
@@ -55,6 +55,7 @@ globalThis.chrome = {
 globalThis.fetch = async () => ({ json: async () => [] });
 
 const { addPostsTfButton } = await import("../backpack.tf/nextUI/addPostsTfButton/content.js");
+const { EFFECT_UNKNOWN_HINT_TITLE } = await import("../utils/linkButtonStates.js");
 
 // Same hand-rolled fake DOM as tests/addMarketplaceButton.test.js (see that
 // file's own header comment on why this repo hand-rolls rather than pulling
@@ -252,7 +253,7 @@ function getPostsTfButton() {
 }
 
 // Decodes a posts.tf search URL's own "q" param the same way
-// utils/tf2StatsLinks/index.js's buildPostsTfLink encodes it - see
+// the link catalogue's posts.tf section encodes it - see
 // tests/tf2StatsLinksIndex.test.js's own decodePostsTfQuery for the full
 // confirmed-live write-up.
 function decodePostsTfQuery(href) {
@@ -436,6 +437,19 @@ test("includes the tooltip's own Unusual-effect label as a numeric particle id",
   assert.equal(query.u[0].effect, 71);
 });
 
+test("an Unusual with no effect label found still gets a posts.tf link, searching every effect, and the button says so", async () => {
+  installGlobals();
+  const { popper } = buildTooltip({ itemName: "Team Captain", qualityId: 5 }); // no effectName
+  global.document = makeDocument([popper]);
+
+  addPostsTfButton();
+  await flush();
+
+  const button = getPostsTfButton();
+  assert.deepEqual(decodePostsTfQuery(button.href).u[0], { defindex: 378, quality: 5, craftable: true });
+  assert.equal(button.title, EFFECT_UNKNOWN_HINT_TITLE);
+});
+
 test("derives killstreak=3 (Professional) from the tooltip's own Killstreaker row, against the BASE weapon's own defindex", async () => {
   installGlobals();
   const { popper } = buildTooltip({ itemName: "Rocket Launcher", qualityId: 11, sheenName: "Manndarin", killstreakerName: "Fire Horns" });
@@ -450,7 +464,7 @@ test("derives killstreak=3 (Professional) from the tooltip's own Killstreaker ro
 
 // Same "australium=1" anchor param addMarketplaceButton/content.js reads -
 // posts.tf's own search supports an australium flag (see
-// utils/tf2StatsLinks/index.js's buildPostsTfLink).
+// the link catalogue's posts.tf section).
 test("marks an Australium weapon as australium, read off the Classifieds anchor's own australium=1 param", async () => {
   installGlobals();
   const { popper, anchor } = buildTooltip({ itemName: "Rocket Launcher", qualityId: 11 });
@@ -488,7 +502,7 @@ test("includes the tooltip's own Halloween Spell row as a one-element spells arr
   assert.deepEqual(query.u[0].spells, ["Exorcism"]);
 });
 
-test("does not insert a button for a Killstreak Kit - not built yet, resolveStatsAndClassifieds' own postsTfHref is null for that item type", async () => {
+test("does not insert a button for a Killstreak Kit - posts.tf has no link for that item kind", async () => {
   installGlobals();
   const { popper } = buildTooltip({ itemName: "Kit", qualityId: 6, titleText: "Professional Killstreak Eyelander Kit" });
   global.document = makeDocument([popper]);

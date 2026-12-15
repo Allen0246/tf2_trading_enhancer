@@ -7,9 +7,9 @@ established for mannco.store (inserted right AFTER marketplace.tf instead - see
 that file's own header note), just on the other side.
 
 Unlike mannco.store, this button's own href needs the FULL
-resolveStatsAndClassifieds resolution (classifiedsFilters - see
-utils/tf2StatsLinks/index.js's buildStnTradingHref on why an Unusual needs the resolved effect
-NAME, not just whatever's labeled on the tooltip), same scope as
+resolveStatsAndClassifieds resolution (its item identity: an Unusual's
+stntrading.eu name needs the resolved effect NAME, see
+utils/tf2StatsLinks/linkCatalogue.js), same scope as
 ../addMarketplaceButton/content.js itself, with the same itemNameRaw
 reconstruction (a target tool's full name from its targetItem param, then
 ../shared/tooltipItemDetails.js: Killstreak Kit/Fabricator title-based name,
@@ -27,7 +27,8 @@ the moment marketplace.tf's own button actually appears) re-attempts the
 whole thing then.
 */
 
-import { resolveStatsAndClassifieds, buildStnTradingHref, buildTargetToolFullName } from "../../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds, buildTargetToolFullName } from "../../../utils/tf2StatsLinks/index.js";
+import { linksFor, hrefFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
 import { copyScopedStyleAttrs } from "../shared/vueScopedStyle.js";
 import {
   CLASSIFIEDS_BUTTON_SELECTOR,
@@ -78,7 +79,7 @@ function buildStnButtonEl(referenceButton, href) {
 
 async function addStnButtonTo(classifiedsAnchor) {
   const href = classifiedsAnchor.getAttribute("href");
-  const { itemName, qualityId, targetItem, isAustralium, knownEffectId } = readClassifiedsAnchorParams(classifiedsAnchor);
+  const { itemName, qualityId, targetItem, isAustralium, knownEffectId, isStrangeElevated, isNonCraftable } = readClassifiedsAnchorParams(classifiedsAnchor);
   if (!itemName) return;
 
   const knownEffectName = findKnownEffectName(classifiedsAnchor);
@@ -125,10 +126,12 @@ async function addStnButtonTo(classifiedsAnchor) {
     : isKillstreakToolName(tooltipTitle)
       ? tooltipTitle
       : knownSkinName && knownWearTier
-        ? buildDecoratedWeaponNameRaw(knownSkinName, itemName, qualityId, knownWearTier)
+        ? buildDecoratedWeaponNameRaw(knownSkinName, itemName, qualityId, knownWearTier, isNonCraftable)
         : buildItemNameRaw(itemName, qualityId, {
             isFestivized,
             isAustralium,
+            isStrangeElevated,
+            isNonCraftable,
             killstreakPrefix: KILLSTREAK_TIER_PREFIXES[killstreakTier],
           });
 
@@ -146,7 +149,7 @@ async function addStnButtonTo(classifiedsAnchor) {
 
   if (classifiedsAnchor.dataset.tf2teStnPendingSignature !== signature) return;
 
-  const stnHref = buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters);
+  const stnHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING);
 
   const existing = findExistingStnButton(classifiedsAnchor);
   if (existing) {

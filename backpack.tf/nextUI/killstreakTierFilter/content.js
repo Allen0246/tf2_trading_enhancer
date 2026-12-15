@@ -31,19 +31,18 @@ switcher already behaves on the /stats page - rather than leaving this as
 independent checkboxes a user could stack into an OR filter, which isn't
 what "switch to this tier" implies.
 
-No active-tier highlighting on the buttons themselves (unlike the /stats
-page's own switcher) - unlike that page's own killstreakTier URL param,
-there's no confirmed-live signal for classifieds' own currently-applied
-tier without opening the (normally closed) trait-filter panel just to
-check, which would be far more visibly intrusive than the /stats page's own
-plain URL read. Deferred rather than guessed.
+The button of the tier the page currently filters on is shown active (the
+site's own Bootstrap "active" button look), read from the Killstreak Tiers
+column's chips without opening anything (../shared/traitFilterPanel.js's
+readSelectedTraitValues), so it also follows a tier set through the site's
+own dropdown or a link.
 
 Called site-wide with its own pathname self-check on every scan - same
 "router runs once, Vue SPA can navigate without a reload" reasoning
 ../spellFilterToggle/content.js's own header note documents.
 */
 
-import { openTraitFilterPanel, findTraitValueOption, isChecked, closeOpenPanel, runPanelAutomation } from "../shared/traitFilterPanel.js";
+import { openTraitFilterPanel, setOptionChecked, readSelectedTraitValues, closeOpenPanel, runPanelAutomation } from "../shared/traitFilterPanel.js";
 
 const LEFT_CONTENT_SELECTOR = ".p-paginator-left-content";
 const PAGINATOR_SELECTOR = ".p-paginator";
@@ -64,12 +63,12 @@ function trace(...args) {
 }
 
 /*
-@description: Makes targetLabel the ONLY checked Killstreak-tier value -
-unchecks every other tier value that happens to already be checked, then
-checks the target if it isn't already. Mutually exclusive by construction
-(see this file's own header note on why), not just "toggle this one value"
-the way ../spellFilterToggle/content.js's own toggleSpellFilter is (Spells
-only ever has one meaningful value to toggle at all).
+@description: Makes targetLabel the ONLY checked Killstreak-tier value: the
+target is checked first, then every other tier unchecked, one change at a
+time (setOptionChecked waits for each to apply; two clicks in a row left
+both tiers ticked, seen live). Mutually exclusive by construction (see this
+file's own header note on why), not "toggle this one value" the way
+../spellFilterToggle/content.js's own toggleSpellFilter is.
 */
 async function selectKillstreakTier(targetLabel) {
   trace("button clicked:", targetLabel);
@@ -78,11 +77,9 @@ async function selectKillstreakTier(targetLabel) {
     trace("Killstreak Tiers panel found/opened:", Boolean(panel));
     if (!panel) return; // couldn't find/add the filter - don't guess further
 
+    await setOptionChecked(targetLabel, true);
     for (const label of KS_TIER_VALUES) {
-      const option = findTraitValueOption(panel, label);
-      if (!option) continue;
-      const checked = isChecked(option);
-      if (label === targetLabel ? !checked : checked) option.click();
+      if (label !== targetLabel) await setOptionChecked(label, false);
     }
     trace("applied tier:", targetLabel);
 
@@ -90,12 +87,31 @@ async function selectKillstreakTier(targetLabel) {
   });
 }
 
+// The tiers the Killstreak Tiers column currently filters on (normally one).
+function activeTierLabels() {
+  const selected = readSelectedTraitValues();
+  return KS_TIER_VALUES.filter((label) => selected.has(label));
+}
+
+// Marks the active tier's button, changing only buttons whose state differs
+// (class and aria-pressed are attribute changes, which this module's own
+// childList-only MutationObserver doesn't see, so no feedback loop).
+function showActiveTier(row) {
+  const active = new Set(activeTierLabels());
+  for (const button of row.querySelectorAll(`.${BUTTON_CLASS}`)) {
+    const isActive = active.has(button.textContent);
+    if (button.classList.contains("active") === isActive) continue;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+  }
+}
+
 // Clears only the two corners that touch an adjacent button in the group,
 // leaving the outermost corners (first button's own left side, last
 // button's own right side) exactly as the cloned reference button's class
 // already renders them - the standard "segmented control" technique classic
 // backpack.tf's own .stats-killstreak-list/#ks-tier-nav btn-group already
-// uses (see ../../oldUI/addKSButtons/content.js's own buildKsButtonEl), so
+// uses (see ../../classicUI/killstreakTierNav/content.js's renderTierNav), so
 // the four buttons read as one joined strip rather than separate pills.
 function applyGroupedCorners(button, index, total) {
   if (index > 0) {
@@ -159,12 +175,17 @@ function ensureButtonRow(leftContent) {
     return;
   }
 
-  if (existing) return; // nothing to keep in sync - these buttons have no label state of their own
+  if (existing) {
+    showActiveTier(existing);
+    return;
+  }
 
   const referenceButton = leftContent.querySelector("button");
   if (!referenceButton) return; // markup changed - nothing to clone style from
 
-  paginator.insertAdjacentElement("afterend", buildButtonRow(referenceButton));
+  const row = buildButtonRow(referenceButton);
+  showActiveTier(row);
+  paginator.insertAdjacentElement("afterend", row);
 }
 
 function scan(root) {

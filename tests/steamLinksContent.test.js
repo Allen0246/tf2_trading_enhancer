@@ -49,7 +49,16 @@ function createFakeElement(tag) {
     },
     classList: {
       add: (...names) => names.forEach((n) => classes.add(n)),
+      contains: (name) => classes.has(name),
       _set: classes,
+    },
+    // className sets the class list, like a real element.
+    set className(value) {
+      classes.clear();
+      String(value).split(/\s+/).filter(Boolean).forEach((n) => classes.add(n));
+    },
+    get className() {
+      return [...classes].join(" ");
     },
     children: [],
     appendChild(el) {
@@ -163,35 +172,83 @@ test("steamLinks does not insert dead links when the steamid64 can't be extracte
   assert.equal(buttonsEl.children.length, 0);
 });
 
-test("steamLinks inserts a row-break plus one link per site, each with the correct href/label/classes", () => {
+test("steamLinks adds the links as one row of their own, then the ban check, and nothing else", () => {
   const { buttonsEl } = installGlobals({ hostHtml: VALID_HOST_HTML });
 
   steamLinks();
 
-  // rowBreak + 5 site links + the rep.tf banner (neutral until rep.tf answers).
-  assert.equal(buttonsEl.children.length, 7);
+  // The link row + the rep.tf banner (neutral until rep.tf answers).
+  assert.equal(buttonsEl.children.length, 2);
+  const [row, banner] = buttonsEl.children;
+  assert.equal(row.className, "tf2te-profile-links");
+  // Its own full-width line under Steam's buttons, however the header lays them out.
+  assert.match(row.style.cssText, /flex-basis: 100%/);
+  assert.match(row.style.cssText, /width: 100%/);
+  assert.equal(row.children.length, 5);
+  assert.equal(banner.children[0].textContent, "Checking bans…");
+});
 
-  const rowBreak = buttonsEl.children[0];
-  assert.match(rowBreak.style.cssText, /flex-basis: 100%/);
+test("steamLinks run again on the same page adds nothing more", () => {
+  const { buttonsEl } = installGlobals({ hostHtml: VALID_HOST_HTML });
 
-  const links = buttonsEl.children.slice(1, 6);
-  const expected = [
-    { label: "next.bp.tf", href: "https://next.backpack.tf/profiles/76561198000000000" },
-    { label: "bp.tf", href: "https://backpack.tf/profiles/76561198000000000" },
-    { label: "posts.tf", href: "https://posts.tf/users/76561198000000000" },
-    { label: "rep.tf", href: "https://rep.tf/76561198000000000" },
-    { label: "steamdb.info", href: "https://steamdb.info/calculator/76561198000000000" },
-  ];
+  steamLinks();
+  steamLinks();
 
-  links.forEach((link, i) => {
-    assert.equal(link.href, expected[i].href);
-    assert.equal(link.target, "_blank");
-    assert.equal(link.rel, "noopener noreferrer");
-    assert.equal(link.classList._set.has("btn_profile_action"), true);
-    assert.equal(link.classList._set.has("btn_medium"), true);
-    // label is wrapped in a child <span>, per createElement("span") + appendChild.
-    assert.equal(link.children[0].textContent, expected[i].label);
-  });
+  assert.equal(buttonsEl.children.length, 2);
+});
+
+test("the trade offer page's own copy of the profile links matches utils/profileLinks.js", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { PROFILE_LINKS, TRADE_OFFER_PROFILE_LINK_LABELS } = await import("../utils/profileLinks.js");
+  const source = readFileSync(new URL("../steamcommunity.com/tradeOffer/pages/tradeoffer.js", import.meta.url), "utf8");
+  const block = /const PARTNER_PROFILE_LINKS = \[([\s\S]*?)\];/.exec(source)?.[1];
+  assert.ok(block, "tradeoffer.js no longer defines PARTNER_PROFILE_LINKS");
+  const copied = [...block.matchAll(/\{ label: '([^']+)', href: \(id\) => `([^`]+)` \}/g)].map(([, label, template]) => ({
+    label,
+    href: template.replace("${id}", "ID"),
+  }));
+  const expected = PROFILE_LINKS.filter(({ label }) => TRADE_OFFER_PROFILE_LINK_LABELS.includes(label)).map(({ label, url }) => ({ label, href: url("ID") }));
+  assert.deepEqual(copied, expected);
+});
+
+// The links a user sees, found wherever they sit in the header (pinned before
+// the link row was rewritten): label, address, new tab, Steam's own button look.
+function profileLinks(el) {
+  const found = [];
+  for (const child of el.children || []) {
+    if (child.tagName === "a" && child.href) {
+      found.push({
+        label: child.textContent || child.children.map((c) => c.textContent).join(""),
+        href: child.href,
+        target: child.target,
+        rel: child.rel,
+        steamButton: child.classList._set.has("btn_profile_action") && child.classList._set.has("btn_medium"),
+      });
+    } else {
+      found.push(...profileLinks(child));
+    }
+  }
+  return found;
+}
+
+test("a profile gets the five site links for its SteamID, opening in a new tab, in Steam's button style, before the ban check", () => {
+  const { buttonsEl } = installGlobals({ hostHtml: VALID_HOST_HTML });
+
+  steamLinks();
+
+  const id = "76561198000000000";
+  // Everything before the ban-check banner (its own amber state has a rep.tf link too).
+  const header = { children: buttonsEl.children.slice(0, -1) };
+  assert.deepEqual(profileLinks(header), [
+    ["next.bp.tf", `https://next.backpack.tf/profiles/${id}`],
+    ["bp.tf", `https://backpack.tf/profiles/${id}`],
+    ["posts.tf", `https://posts.tf/users/${id}`],
+    ["rep.tf", `https://rep.tf/${id}`],
+    ["steamdb.info", `https://steamdb.info/calculator/${id}`],
+  ].map(([label, href]) => ({ label, href, target: "_blank", rel: "noopener noreferrer", steamButton: true })));
+
+  // The ban check comes last, under the links.
+  assert.equal(buttonsEl.children.at(-1).children[0].textContent, "Checking bans…");
 });
 
 test("steamLinks appends a red rep-check banner when rep.tf flags the profile as banned", async () => {
@@ -201,9 +258,9 @@ test("steamLinks appends a red rep-check banner when rep.tf flags the profile as
   steamLinks();
   await flush();
 
-  // rowBreak + 5 links + 1 banner.
-  assert.equal(buttonsEl.children.length, 7);
-  const banner = buttonsEl.children[6];
+  // The link row + 1 banner.
+  assert.equal(buttonsEl.children.length, 2);
+  const banner = buttonsEl.children.at(-1);
   assert.match(banner.style.cssText, /#e74c3c/);
   assert.equal(banner.children[0].textContent, "⚠ Potential scammer");
   assert.match(banner.children[1].textContent, /backpack\.tf/);
@@ -216,7 +273,7 @@ test("steamLinks appends a green all-clear banner when rep.tf reports no bans", 
   steamLinks();
   await flush();
 
-  const banner = buttonsEl.children[6];
+  const banner = buttonsEl.children.at(-1);
   assert.match(banner.style.cssText, /#2ecc71/);
   assert.equal(banner.children[0].textContent, "✓ No bans found");
 });
@@ -245,9 +302,9 @@ test("steamLinks turns the banner amber with Retry and a rep.tf link when the re
     await flush();
   });
 
-  // rowBreak + 5 links + the banner.
-  assert.equal(buttonsEl.children.length, 7);
-  const banner = buttonsEl.children[6];
+  // The link row + the banner.
+  assert.equal(buttonsEl.children.length, 2);
+  const banner = buttonsEl.children.at(-1);
   const [title, detail, actions] = banner.children;
   assert.equal(title.textContent, "⚠ Ban check didn't finish");
   assert.equal(detail.textContent, "Rep.TF couldn't check this account right now, so it hasn't been checked for bans.");
@@ -275,7 +332,7 @@ test("REGRESSION: steamLinks shows the amber 'didn't finish' banner, not green, 
     await flush();
   });
 
-  const banner = buttonsEl.children[6];
+  const banner = buttonsEl.children.at(-1);
   assert.equal(banner.children[0].textContent, "⚠ Ban check didn't finish");
   assert.ok(banner.style.cssText.includes(AMBER));
   assert.doesNotMatch(banner.style.cssText, /#2ecc71/);
@@ -297,7 +354,7 @@ test("Retry runs the check again, even while automatic checks are paused, and th
   steamLinks();
   await flush();
 
-  const banner = buttonsEl.children[6];
+  const banner = buttonsEl.children.at(-1);
   assert.equal(calls, 0, "paused: no automatic request");
   assert.equal(banner.children[0].textContent, "⚠ Ban check didn't finish");
   const resumesAt = new Date(pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -315,7 +372,7 @@ test("Retry runs the check again, even while automatic checks are paused, and th
 
   await flush();
   assert.equal(calls, 1);
-  assert.equal(buttonsEl.children[6], banner, "updated in place, not replaced");
+  assert.equal(buttonsEl.children.at(-1), banner, "updated in place, not replaced");
   assert.equal(banner.children[0].textContent, "✓ No bans found");
   assert.equal(banner.children[2].children.length, 0);
 });
@@ -351,12 +408,12 @@ test("steamLinks shows a neutral 'Checking bans…' banner straight away, update
 
   steamLinks();
 
-  const banner = buttonsEl.children[6];
+  const banner = buttonsEl.children.at(-1);
   assert.equal(banner.children[0].textContent, "Checking bans…");
   assert.ok(banner.style.cssText.includes("rgba(255, 255, 255, 0.25)"), "expected the neutral border");
 
   await flush();
 
-  assert.equal(buttonsEl.children[6], banner, "updated in place, not replaced");
+  assert.equal(buttonsEl.children.at(-1), banner, "updated in place, not replaced");
   assert.equal(banner.children[0].textContent, "✓ No bans found");
 });

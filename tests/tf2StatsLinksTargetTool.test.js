@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-// utils/tf2Schema.js's getItemDefindex is what createBpStatsLinkTargetTool
-// calls - fake just enough of chrome for it to resolve from its own 7-day
+// A schema fixture for anything here that looks a defindex up - fake just enough of chrome for it to resolve from its own 7-day
 // storage cache instead of ever attempting a real fetch. Installed before
 // importing anything that transitively imports tf2Schema.js, since that
 // module reads chrome.storage.local lazily (not at import time), but this
@@ -34,7 +33,7 @@ globalThis.chrome = {
   },
 };
 
-const { matchTargetItemTool, createBpStatsLinkTargetTool } = await import("../utils/tf2StatsLinks/targetTool.js");
+const { matchTargetItemTool } = await import("../utils/tf2StatsLinks/targetTool.js");
 
 test("matchTargetItemTool splits a target + Strangifier suffix", () => {
   assert.deepEqual(matchTargetItemTool("Ghastlier Gibus Strangifier"), {
@@ -95,22 +94,3 @@ test("matchTargetItemTool prefers the Chemistry Set match over the plain Strangi
   assert.equal(match.targetName, "Convict Cotton");
 });
 
-test("createBpStatsLinkTargetTool resolves the target's defindex as a URL path suffix", async () => {
-  const match = matchTargetItemTool("Ghastlier Gibus Strangifier");
-  const classic = await createBpStatsLinkTargetTool(match, false);
-  assert.equal(classic, "https://backpack.tf/stats/Unique/Strangifier/Tradable/Craftable/30666");
-
-  const next = await createBpStatsLinkTargetTool(match, true);
-  assert.equal(next, "https://next.backpack.tf/stats/Unique/Strangifier/Tradable/Craftable/30666");
-});
-
-test("createBpStatsLinkTargetTool marks a non-craftable tool correctly", async () => {
-  const match = matchTargetItemTool("Non-Craftable Righteous Bison Strangifier");
-  const url = await createBpStatsLinkTargetTool(match, false);
-  assert.equal(url, "https://backpack.tf/stats/Unique/Strangifier/Tradable/Non-Craftable/40");
-});
-
-test("createBpStatsLinkTargetTool returns null when the target's defindex can't be resolved", async () => {
-  const match = matchTargetItemTool("Some Unknown Weapon Strangifier");
-  assert.equal(await createBpStatsLinkTargetTool(match, false), null);
-});

@@ -25,7 +25,7 @@ Deliberately its own independent row (own scan off the tooltip's Classifieds
 button, ../shared/tooltipButtonRow.js), NOT anchored off
 ../addMarketplaceButton/content.js's own row/button - anchoring off that
 would silently hide this button too whenever marketplace.tf's own (much
-stricter) resolution fails to find a marketplaceHref for an item type it
+stricter) resolution fails to find a marketplace.tf link for an item type it
 doesn't support, even though gladiator.tf itself needs none of that
 resolution and could still work fine. The tradeoff: both features insert
 their own row via insertAdjacentElement("afterend", ...) off the SAME native

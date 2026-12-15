@@ -280,7 +280,7 @@ test("adds gladiator.tf/pricedb.io/marketplace.tf/mannco.store buttons, and neve
   assert.ok(labels.includes("mannco.store"));
   assert.ok(!labels.includes("Steam Market"));
   // No posts.tf here - PLAIN_SCHEMA_FIXTURE's own itemNameToDefindex has no
-  // entry for "Rocket Launcher", so buildPostsTfLink's own getItemDefindex
+  // entry for "Rocket Launcher", so posts.tf's getItemDefindex
   // lookup comes back null (see the dedicated posts.tf test below, which
   // uses a schema fixture that actually has one).
   assert.ok(!labels.includes("posts.tf"));
@@ -289,8 +289,57 @@ test("adds gladiator.tf/pricedb.io/marketplace.tf/mannco.store buttons, and neve
   assert.equal(gladiatorLink.href, "https://gladiator.tf/sales?item=Rocket+Launcher");
 });
 
+test("adds an stntrading.eu button right before marketplace.tf, named after this page's listing", async () => {
+  installGlobals({ pathname: "/market/listings/440/Strange%20Rocket%20Launcher", schemaFixture: PLAIN_SCHEMA_FIXTURE });
+  const panel = createFakePanel();
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+
+  const statsRows = panel.children[0].children[0];
+  const links = statsRows.children.flatMap((row) => row.children || []).filter((c) => typeof c === "object" && c.href);
+  const labels = links.map((l) => l.textContent);
+  const stnIndex = labels.indexOf("stntrading.eu");
+  assert.notEqual(stnIndex, -1);
+  assert.equal(labels[stnIndex + 1], "marketplace.tf");
+  assert.equal(links[stnIndex].href, "https://stntrading.eu/item/tf2/Strange+Rocket+Launcher");
+});
+
+// Same placeholder the inventory page shows: posts.tf covers this item type,
+// only its defindex lookup failed, and no key is saved.
+test("shows posts.tf's 'needs a Steam Web API key' placeholder when the item can't resolve without a key", async () => {
+  installGlobals({ pathname: "/market/listings/440/Rocket%20Launcher", schemaFixture: PLAIN_SCHEMA_FIXTURE });
+  const panel = createFakePanel();
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+
+  const statsRows = panel.children[0].children[0];
+  const buttons = statsRows.children.flatMap((row) => row.children || []).filter((c) => typeof c === "object");
+  const postsTf = buttons.find((b) => b.textContent?.startsWith("posts.tf"));
+  assert.ok(postsTf);
+  assert.equal(postsTf.dataset.tf2teNeedsKey, "1");
+  assert.ok(!postsTf.href);
+});
+
+test("leaves posts.tf out entirely when a key is saved but the item still didn't resolve (a key wouldn't help)", async () => {
+  installGlobals({ pathname: "/market/listings/440/Rocket%20Launcher", schemaFixture: PLAIN_SCHEMA_FIXTURE });
+  globalThis.chrome.storage.local.get = async () => ({ tf2SchemaCache: PLAIN_SCHEMA_FIXTURE, steamApiKey: "KEY" });
+  const panel = createFakePanel();
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+
+  const statsRows = panel.children[0].children[0];
+  const buttons = statsRows.children.flatMap((row) => row.children || []).filter((c) => typeof c === "object");
+  assert.equal(buttons.find((b) => b.textContent?.startsWith("posts.tf")), undefined);
+});
+
 // Decodes a posts.tf search URL's own "q" param the same way
-// utils/tf2StatsLinks/index.js's buildPostsTfLink encodes it - see
+// the link catalogue's posts.tf section encodes it - see
 // tests/tf2StatsLinksIndex.test.js's own decodePostsTfQuery.
 function decodePostsTfQuery(href) {
   const b64 = new URL(href).searchParams.get("q");
@@ -400,6 +449,26 @@ test("shows the 'search without unusual effect filter' caption for an Unusual wh
   const statsRows = panel.children[0].children[0];
   const captionTexts = statsRows.children.filter((c) => typeof c === "object" && !c.href).map((c) => c.textContent);
   assert.ok(captionTexts.some((t) => t === "Search without unusual effect filter"));
+});
+
+// The captions read the item identity, so a skinned weapon gets them too:
+// an Unusual one with no effect label shows every effect, and a Professional
+// Killstreak one with no sheen/killstreaker label shows every one.
+test("shows both captions for a skinned Unusual Professional Killstreak weapon whose effect, sheen and killstreaker the page doesn't label", async () => {
+  installGlobals({
+    pathname: "/market/listings/440/Strange%20Unusual%20Professional%20Killstreak%20Necromanced%20Machina%20(Factory%20New)",
+    schemaFixture: UNUSUAL_CAPABLE_SCHEMA_FIXTURE,
+  });
+  const panel = createFakePanel();
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+
+  const statsRows = panel.children[0].children[0];
+  const captionTexts = statsRows.children.filter((c) => typeof c === "object" && !c.href).map((c) => c.textContent);
+  assert.ok(captionTexts.includes("Search without unusual effect filter"));
+  assert.ok(captionTexts.includes("Search without sheen and killstreaker filter"));
 });
 
 test("still shows gladiator.tf (needs no schema at all) even when the Unusual effect schema itself is unavailable", async () => {
@@ -572,7 +641,7 @@ test("falls back to the Fabricator output line's own parenthesized Sheen/Killstr
 });
 
 // gladiator.tf names an Unusual "{Effect} {Item}" (see
-// utils/tf2StatsLinks/index.js's buildPricedbSearchName); the effect comes
+// the link catalogue's community name); the effect comes
 // from the page's own info panel.
 test("REGRESSION: an Unusual's gladiator.tf link searches '{Effect} {Item}' when the page shows the effect", async () => {
   installGlobals({ pathname: "/market/listings/440/Unusual%20Hound%20Dog", schemaFixture: PLAIN_SCHEMA_FIXTURE });
@@ -589,6 +658,52 @@ test("REGRESSION: an Unusual's gladiator.tf link searches '{Effect} {Item}' when
   const links = statsRows.children.flatMap((row) => row.children || []).filter((c) => typeof c === "object" && c.href);
   const gladiatorLink = links.find((l) => l.textContent === "gladiator.tf");
   assert.equal(gladiatorLink.href, "https://gladiator.tf/sales?item=Stormy+Storm+Hound+Dog");
+});
+
+// Confirmed live: an Unusual's header item has no "Inspect in Game..." link
+// or Buy button (only "Add to Watchlist"), so its effect line is read from
+// the header row: the image panel and the info column beside it.
+function buildHeaderRow(lines) {
+  const row = new FakeDomElement("div");
+  const infoColumn = row.appendChild(new FakeDomElement("div"));
+  infoColumn.appendChild(new FakeDomElement("span", { textContent: "Level 1 Hat" }));
+  for (const text of lines) infoColumn.appendChild(new FakeDomElement("div", { textContent: text }));
+  const panel = createFakePanel();
+  panel.parentElement = row;
+  panel.querySelectorAll = () => []; // no picture: showHeaderPictureEffect finds nothing to paint
+  return { row, infoColumn, panel };
+}
+
+const linksIn = (panel) => panel.children[0].children[0].children.flatMap((row) => row.children || []).filter((c) => typeof c === "object" && c.href);
+const captionsIn = (panel) => panel.children[0].children[0].children.filter((c) => typeof c === "object" && !c.href).map((c) => c.textContent);
+
+test("REGRESSION: reads an Unusual's effect off the header row when the header item has no Inspect in Game link or Buy button", async () => {
+  installGlobals({ pathname: "/market/listings/440/Unusual%20Hound%20Dog", schemaFixture: PLAIN_SCHEMA_FIXTURE });
+  const { panel } = buildHeaderRow(["★ Unusual Effect: Stormy Storm"]);
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+
+  assert.equal(linksIn(panel).find((l) => l.textContent === "gladiator.tf").href, "https://gladiator.tf/sales?item=Stormy+Storm+Hound+Dog");
+  assert.equal(captionsIn(panel).includes("Search without unusual effect filter"), false);
+});
+
+test("waits for a header effect line React renders after the picture", async () => {
+  installGlobals({ pathname: "/market/listings/440/Unusual%20Hound%20Dog", schemaFixture: PLAIN_SCHEMA_FIXTURE });
+  const { row, infoColumn, panel } = buildHeaderRow([]);
+  imgQueryResult = { parentElement: panel };
+
+  marketListingLinks();
+  await flush();
+  assert.equal(panel.children.length, 0, "the links wait for the effect line");
+
+  infoColumn.appendChild(new FakeDomElement("div", { textContent: "★ Unusual Effect: Stormy Storm" }));
+  // The header picture's own watcher observes the row too.
+  for (const observer of FakeMutationObserver.instances.filter((o) => o.target === row)) observer.cb();
+  await flush();
+
+  assert.equal(linksIn(panel).find((l) => l.textContent === "gladiator.tf").href, "https://gladiator.tf/sales?item=Stormy+Storm+Hound+Dog");
 });
 
 // --- the page header's large picture ------------------------------------

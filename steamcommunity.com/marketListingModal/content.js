@@ -1,6 +1,6 @@
 /**
  * Adds the same next.backpack.tf:/backpack.tf:/gladiator.tf/pricedb.io/
- * posts.tf/marketplace.tf/mannco.store block used on the main Market listing
+ * posts.tf/stntrading.eu/marketplace.tf/mannco.store block used on the main Market listing
  * page (steamcommunity.com/marketListingLinks) into the per-listing detail modal
  * that opens when clicking a card
  * (steamcommunity.com/market/listings/440/{item}?...). No Steam Market
@@ -26,10 +26,12 @@
  */
 import { findNearestItemPicture, showEffectBehindPicture } from "../shared/itemEffectBackground.js";
 import { isEnglishSteamPage, loadEnglishPanelForMarketItem } from "../shared/englishItemDescription.js";
-import { resolveStatsAndClassifieds, buildPricedbSearchName, buildGladiatorHref } from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../utils/tf2StatsLinks/index.js";
+import { hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
-import { fillPricedbSlot } from "../../utils/linkButtonStates.js";
+import { applyEffectUnknownHint, fillPricedbSlot } from "../../utils/linkButtonStates.js";
 import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 import {
   createStatsRow,
   findLabeledValue,
@@ -40,8 +42,8 @@ import {
 import {
   createButtonLink,
   createPricedbLoadingSlot,
+  createPostsTfButton,
   buildButtonRow,
-  buildMannStoreHref,
 } from "../shared/quickLinkButtons.js";
 
 // Stored on an info panel once we've built a section for it. The VALUE is a
@@ -123,7 +125,7 @@ were just read (findModalEffectName and friends), so its searches DO filter
 by them.
 @returns: the wrapper element, or null if nothing had anything to show.
 */
-function buildStatsRows(resolved, gladiatorHref, pricedbSlot, mannStoreHref) {
+function buildStatsRows(resolved, { gladiatorHref, pricedbSlot, mannStoreHref, stnHref, marketplace = {}, sheenKillstreakerFilter = true, hasKey }) {
   const wrapper = document.createElement("div");
   wrapper.style.display = "flex";
   wrapper.style.flexDirection = "column";
@@ -132,33 +134,57 @@ function buildStatsRows(resolved, gladiatorHref, pricedbSlot, mannStoreHref) {
   // No per-item history icon here, unlike steamcommunity.com/itemQuickLinks'
   // own inventory-page version - see this file's own header note: there's no
   // reliable way to recover a specific listing's own asset id on this page.
-  const nextRow = createStatsRow("next.backpack.tf", resolved.nextBpStatsHref, resolved.nextClassifiedsHref);
+  // The stats and classifieds links come from the link catalogue (the
+  // effect-unknown "!" when one shows every Unusual effect).
+  const statsLinks = linksFor(resolved.itemIdentity);
+  const classifiedsLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter });
+  const nextRow = createStatsRow(
+    "next.backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    null,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
   if (nextRow) wrapper.appendChild(nextRow);
 
-  const classicRow = createStatsRow("backpack.tf", resolved.bpStatsHref, resolved.classifiedsHref);
+  const classicRow = createStatsRow(
+    "backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    null,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
   if (classicRow) wrapper.appendChild(classicRow);
 
   // Same button-styled row pairing steamcommunity.com/itemQuickLinks/content.js
   // established (gladiator.tf+pricedb.io+posts.tf on their own row,
-  // marketplace.tf+mannco.store on theirs) - no Steam Market button, since
+  // stntrading.eu+marketplace.tf+mannco.store on theirs) - no Steam Market button, since
   // this page IS Steam Market. Unlike marketListingLinks' own page-level
   // version, this modal is scoped to one real listing, so mannStoreHref here
   // reflects that listing's actual Sheen/Killstreaker/effect, not a broad
-  // unfiltered search - resolved.postsTfHref is scoped to it the same way
-  // (comes for free off the same resolveStatsAndClassifieds call, which
-  // already receives this listing's own knownEffectName/knownSheenName/
+  // unfiltered search - posts.tf's link is scoped to it the same way (the
+  // item identity carries this listing's own knownEffectName/knownSheenName/
   // knownKillstreakerName below).
   const gladiatorRowButtons = [
     createButtonLink("gladiator.tf", gladiatorHref),
     // Loading slot, settled once the section is on the page (fillPricedbSlot).
     pricedbSlot ?? null,
-    createButtonLink("posts.tf", resolved.postsTfHref),
+    createPostsTfButton(linksFor(resolved.itemIdentity), { showKeyHint: !hasKey }),
   ].filter(Boolean);
   if (gladiatorRowButtons.length) wrapper.appendChild(buildButtonRow(gladiatorRowButtons));
 
-  const marketplaceRowButtons = [createButtonLink("marketplace.tf", resolved.marketplaceHref), createButtonLink("mannco.store", mannStoreHref)].filter(
-    Boolean
-  );
+  // stntrading.eu right before marketplace.tf, same as the inventory page.
+  const marketplaceRowButtons = [
+    createButtonLink("stntrading.eu", stnHref),
+    applyEffectUnknownHint(createButtonLink("marketplace.tf", marketplace.href), marketplace.effectUnknown),
+    createButtonLink("mannco.store", mannStoreHref),
+  ].filter(Boolean);
   if (marketplaceRowButtons.length) wrapper.appendChild(buildButtonRow(marketplaceRowButtons));
 
   return wrapper.querySelector("a") ? wrapper : null;
@@ -174,8 +200,11 @@ in this file).
 @returns: the wrapper element, or null if there was nothing to show at all
 (no stats/classifieds/marketplace.tf links resolved).
 */
-export function buildModalSection(resolved, gladiatorHref, pricedbSlot, mannStoreHref) {
-  const statsRows = buildStatsRows(resolved, gladiatorHref, pricedbSlot, mannStoreHref);
+// links: {gladiatorHref, pricedbSlot, mannStoreHref, stnHref, marketplace,
+// sheenKillstreakerFilter, hasKey} (hasKey: whether a Steam Web API key is
+// saved, for posts.tf's key hint).
+export function buildModalSection(resolved, links) {
+  const statsRows = buildStatsRows(resolved, links);
   if (!statsRows) return null; // nothing to show at all
 
   const wrapper = document.createElement("div");
@@ -269,8 +298,11 @@ async function maybeInsertIntoModal() {
       knownEffectName,
       knownSheenName,
       knownKillstreakerName,
+      // Steam's names keep an item's "The".
+      shownName: itemName,
     });
     const sheenKillstreakerFilterEnabled = await isSheenKillstreakerFilterEnabled();
+    const hasKey = await hasSteamApiKey();
 
     // This panel's own content may have changed again while those awaits
     // were in flight - only insert if we're still the most recently
@@ -279,36 +311,37 @@ async function maybeInsertIntoModal() {
     // Checked after the LAST await, so nothing stale can be appended.
     if (infoPanel.dataset[CONTENT_MARKER] !== signature) continue;
 
-    // gladiator.tf names an Unusual "{Effect} {Item}", same as pricedb.io.
-    const gladiatorHref = buildGladiatorHref(buildPricedbSearchName(itemName, resolved.classifiedsFilters));
+    // gladiator.tf and pricedb.io search by the item's community name.
+    const gladiatorHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR);
     const pricedbSlot = createPricedbLoadingSlot();
     // No knownPaintName here, unlike steamcommunity.com/itemQuickLinks'
     // inventory-page equivalent (its own findPaintName, which reads a
     // "Paint Color: {name}" line). Not confirmed live whether this modal's
     // own info panel carries that line at all, so it's left as a known gap
     // rather than guessed at.
-    // resolveStatsAndClassifieds already gates itself internally (see
-    // resolveClassifiedsFilters' own note) - buildMannStoreHref reads
-    // knownSheenName/knownKillstreakerName directly though (its
-    // fabricatorKit/killstreakKit branch bypasses classifiedsFilters
-    // entirely), so that one call needs its own gated copy here.
-    const mannStoreHref = resolved.classifiedsFilters
-      ? buildMannStoreHref(
-          resolved.classifiedsFilters,
-          {
-            knownEffectName,
-            knownSheenName: sheenKillstreakerFilterEnabled ? knownSheenName : null,
-            knownKillstreakerName: sheenKillstreakerFilterEnabled ? knownKillstreakerName : null,
-          },
-          itemName
-        )
-      : null;
+    // The link catalogue takes the sheen/killstreaker setting as an input.
+    const mannStoreHref = hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.MANNCO_STORE);
 
-    const modalSection = buildModalSection(resolved, gladiatorHref, pricedbSlot, mannStoreHref);
+    const stnHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING);
+    const marketplaceLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled });
+    const marketplace = {
+      href: hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+      effectUnknown: effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+    };
+
+    const modalSection = buildModalSection(resolved, {
+      gladiatorHref,
+      pricedbSlot,
+      mannStoreHref,
+      stnHref,
+      marketplace,
+      sheenKillstreakerFilter: sheenKillstreakerFilterEnabled,
+      hasKey,
+    });
     if (modalSection) {
       infoPanel.appendChild(modalSection);
       fillPricedbSlot(pricedbSlot, {
-        lookup: () => searchPricedbSkuStatus(buildPricedbSearchName(itemName, resolved.classifiedsFilters)),
+        lookup: () => searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)),
         buildLink: (href) => createButtonLink("pricedb.io", href),
         isCurrent: () => infoPanel.dataset[CONTENT_MARKER] === signature,
       });

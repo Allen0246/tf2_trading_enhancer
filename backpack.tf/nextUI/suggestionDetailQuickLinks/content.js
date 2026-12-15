@@ -20,7 +20,7 @@ build one from - matches ../suggestionsQuickLinks/content.js's own scope
 decision for the same reason on its own two pages) and no confirmed data-*
 signal for Killstreak tier/Australium on this specific item anchor either
 (unlike the classic /suggestion/{id} page's own item element - see
-../../oldUI/suggestionsQuickLinks/content.js's own header note on
+../../classicUI/suggestionsQuickLinks/content.js's own header note on
 data-effect_name/data-priceindex there) - resolveIdentityFromUrl's own
 killstreakTier/isAustralium params/query-string reading still applies if
 next.backpack.tf ever adds them to this anchor's href, so this isn't a
@@ -33,20 +33,16 @@ placement ../statsPageQuickLinks/content.js's own addStatsPageQuickLinks
 uses for its own row.
 */
 
-import { resolveStatsAndClassifieds, buildStnTradingHref, buildGladiatorHref } from "../../../utils/tf2StatsLinks/index.js";
-import { QUALITY_ID_BY_NAME, QUALITY_NAME_BY_ID } from "../../../utils/tf2Quality.js";
+import { resolveStatsAndClassifieds } from "../../../utils/tf2StatsLinks/index.js";
+import { QUALITY_NAME_BY_ID } from "../../../utils/tf2Quality.js";
 import { resolveTargetToolNameFromTitle, matchTargetItemTool } from "../../../utils/tf2StatsLinks/targetTool.js";
-import { buildMannStoreHref } from "../addMannStoreButton/content.js";
+import { linksFor, searchNameFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
 import {
   CONTROLS_WRAP_CLASS,
-  ROW_CLASS,
   ensureStyleInjected,
   resolveIdentityFromUrl,
-  buildSnapshotHref,
   resolveEffectNameById,
-  buildQuickLinkButton,
-  buildDisabledQuickLinkButton,
-  buildPricedbLoadingSlot,
+  buildQuickLinksRow,
   settlePricedbSlot,
 } from "../statsPageQuickLinks/content.js";
 
@@ -106,49 +102,36 @@ async function addSuggestionDetailQuickLinks() {
   const identity = resolveIdentityFromUrl(itemAnchor.getAttribute("href"));
   if (!identity) return;
 
-  const { itemName, qualityId, knownEffectId, killstreakTier } = identity;
+  const { itemName, qualityId, knownEffectId, killstreakTier, isTradable } = identity;
   // A Strangifier's link only says "item=Strangifier&...&priceindex=773"
   // (confirmed live; the target only as a defindex). The card title has the
   // full name, so no link searches the bare "Strangifier".
-  const fullToolName = resolveTargetToolNameFromTitle(itemName, findCardTitleText(itemAnchor), QUALITY_NAME_BY_ID[qualityId]);
+  const cardTitleText = findCardTitleText(itemAnchor);
+  const fullToolName = resolveTargetToolNameFromTitle(itemName, cardTitleText, QUALITY_NAME_BY_ID[qualityId]);
   const itemNameRaw = fullToolName ? identity.itemNameRaw.slice(0, -itemName.length) + fullToolName : identity.itemNameRaw;
 
   const knownEffectName = knownEffectId != null ? await resolveEffectNameById(knownEffectId) : null;
 
-  const resolved = await resolveStatsAndClassifieds(itemNameRaw, { knownEffectName, knownEffectId, knownKillstreakTier: killstreakTier });
+  // The card title keeps an item's "The" (the item link drops it), which
+  // the snapshot link needs.
+  const resolved = await resolveStatsAndClassifieds(itemNameRaw, {
+    knownEffectName,
+    knownEffectId,
+    knownKillstreakTier: killstreakTier,
+    shownName: cardTitleText,
+  });
 
   // The page may have navigated on again while the above was in flight -
   // see this function's own header note.
   if (window.location.href !== signature) return;
 
-  // Same gladiator.tf/pricedb.io/snapshot display-name distinction
-  // ../statsPageQuickLinks/content.js's own addStatsPageQuickLinks
-  // documents - see that function's own note.
-  const searchDisplayName =
-    qualityId === QUALITY_ID_BY_NAME.Unusual && knownEffectName ? itemNameRaw.replace(/^Unusual\s+/, `${knownEffectName} `) : itemNameRaw;
-
-  const buttons = [];
-  buttons.push(["snapshot", buildSnapshotHref(searchDisplayName)]);
-  buttons.push(["stntrading.eu", buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters)]);
-  if (resolved.marketplaceHref) buttons.push(["marketplace.tf", resolved.marketplaceHref]);
-  // A target tool searches mannco.store by its full name (buildMannStoreHref's
-  // own targetItem branch).
-  const targetItem = fullToolName ? matchTargetItemTool(fullToolName)?.targetName : undefined;
-  buttons.push(["mannco.store", buildMannStoreHref(itemName, qualityId, { killstreakTier, targetItem, knownEffectName })]);
-  buttons.push(["gladiator.tf", buildGladiatorHref(searchDisplayName)]);
-  // Loading slot, settled after the row is on the page (settlePricedbSlot).
-  buttons.push(["pricedb.io", null, "loading"]);
-  if (resolved.postsTfHref) buttons.push(["posts.tf", resolved.postsTfHref]);
+  // pricedb.io searches by the item's community name ("{Effect} {Item}" for
+  // an Unusual, see the link catalogue).
+  const searchDisplayName = searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB);
 
   ensureStyleInjected();
 
-  const row = document.createElement("div");
-  row.className = ROW_CLASS;
-  let pricedbSlot = null;
-  buttons.forEach(([label, href, state]) => {
-    const el = state === "loading" ? (pricedbSlot = buildPricedbLoadingSlot()) : href ? buildQuickLinkButton(label, href) : buildDisabledQuickLinkButton(label);
-    row.appendChild(el);
-  });
+  const { row, pricedbSlot } = await buildQuickLinksRow(resolved.itemIdentity, { isTradable });
 
   const wrap = document.createElement("div");
   wrap.className = CONTROLS_WRAP_CLASS;

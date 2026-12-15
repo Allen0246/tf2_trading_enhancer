@@ -1,6 +1,6 @@
 /*
 @description: Shared classification logic for the "days since this exact
-item variant last actually SOLD" highlighter (backpack.tf/oldUI/
+item variant last actually SOLD" highlighter (backpack.tf/classicUI/
 premiumSearchLastSeenHighlight and backpack.tf/nextUI/
 premiumSearchLastSeenHighlight, both on Premium Search/Almanac) - a
 DIFFERENT question from ./lastSeenHighlight.js's own "is the

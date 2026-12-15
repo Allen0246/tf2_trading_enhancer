@@ -348,9 +348,22 @@ test("REGRESSION: a Strangifier suggestion's links use the full name from the ca
   assert.equal(getQuickLink("stntrading.eu")?.href, "https://stntrading.eu/item/tf2/Pretty+Boy's+Pocket+Pistol+Strangifier");
   assert.match(getQuickLink("marketplace.tf")?.href ?? "", /sterm=Pretty\+Boy%27s\+Pocket\+Pistol\+Strangifier$/);
   // The tooltip's confirmed-live target-tool shape: the full name alone.
-  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Pretty+Boy%27s+Pocket+Pistol+Strangifier");
+  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Pretty+Boy%27s+Pocket+Pistol+Strangifier&quality=Unique");
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Pretty+Boy%27s+Pocket+Pistol+Strangifier");
   assert.equal(lastPricedbQuery, "Pretty Boy's Pocket Pistol Strangifier");
+});
+
+// Confirmed live: the item link says "item=Sub Zero Suit" but the snapshot
+// page only has data under "The Sub Zero Suit", the name the card shows.
+test("REGRESSION: the snapshot link keeps the 'The' the card title shows", async () => {
+  installGlobals();
+  const { card } = buildSuggestionDetailPage({ itemName: "Sub Zero Suit", qualityName: "Unique", priceindex: null, titleText: "The Sub Zero Suit" });
+  global.document = makeDocument([card]);
+
+  suggestionDetailQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("snapshot")?.href, "https://next.backpack.tf/classifieds/snapshots/The%20Sub%20Zero%20Suit");
 });
 
 test("resolves the effect name off the priceindex via the schema, no data-effect_name needed here (unlike classic's own /suggestion/{id})", async () => {

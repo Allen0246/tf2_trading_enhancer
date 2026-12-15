@@ -4,7 +4,7 @@ https://next.backpack.tf/effects - the page that lists particle effects
 themselves, not items) into always-visible "Hat effects" / "Taunt effects" /
 "Weapon effects" sections, PLUS an "Unusual type" dropdown filter that narrows
 the page down to just one section at a time - the next-UI equivalent of
-../../oldUI/effectCategoryFilter/content.js's own button-row-plus-sections
+../../classicUI/effectCategoryFilter/content.js's own button-row-plus-sections
 combo, built to match this UI's own shape: section headers reuse this page's
 own native "Page N (M)" divider component (confirmed live sample: `<div
 class="inventory-divider mb-2 ms-1" style="display: block;"><div class="badge
@@ -12,13 +12,13 @@ inventory-divider__label">Page 1 (50)</div></div>` - observed as a styling
 reference only, not literally present on this page today) instead of
 approximating a bar from scratch, same "reuse the site's own real classes so
 its real stylesheet supplies the background/padding/spacing" reasoning
-../../oldUI/effectCategoryFilter/content.js's own header note documents for
+../../classicUI/effectCategoryFilter/content.js's own header note documents for
 reusing /unusuals' .page-number bars there. The dropdown itself sits in the
 same filter row as "Priced Qualities"/"Classes"/"Slots"/"Sort by Avg. Value",
 confirmed live, placed right after the "Search by name" input.
 
 Category comes from the SAME utils/tf2Schema.js's own getEffectNameToCategoryMap
-../../oldUI/effectCategoryFilter/content.js already uses (see its own header
+../../classicUI/effectCategoryFilter/content.js already uses (see its own header
 note on categorizeEffectSystem's "unusual_"/"utaunt_"/"weapon_unusual_" prefix
 logic) - requires a Steam Web API key to be configured. Without one, a
 "needs a key" pill (../shared/filterKeyHint.js) sits in the dropdown's spot
@@ -37,7 +37,7 @@ per-effect page by path segment, not query string.
 An effect name the schema can't resolve (stale cache, brand-new effect) is
 bucketed into its own "Other effects" section rather than guessed into one of
 the three real categories or silently dropped from the page - same "other"
-bucket ../../oldUI/effectCategoryFilter/content.js's own SECTIONS documents,
+bucket ../../classicUI/effectCategoryFilter/content.js's own SECTIONS documents,
 though unlike that version's own dropdown-equivalent (a button row with no
 "Other" option), this file's dropdown also has no "Other" option - that
 section is only ever reachable via "All".
@@ -237,7 +237,7 @@ function injectStyles() {
        just below. !important since this same "margin on this site sometimes
        silently does nothing" caution bit this codebase repeatedly on classic
        backpack.tf's own page-number bars (see
-       ../../oldUI/effectCategoryFilter/content.js's own header note) -
+       ../../classicUI/effectCategoryFilter/content.js's own header note) -
        cheap insurance against a repeat here, even though this rule's own
        higher specificity should already beat "mb-2" on its own. */
     [${SECTION_ATTR}].inventory-divider { flex: 0 0 100%; width: 100%; margin-top: 10px !important; margin-bottom: 2px !important; }

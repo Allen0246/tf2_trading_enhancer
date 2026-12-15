@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFakeDocument, resetFakeDom, FakeMutationObserver } from "./helpers/fakeDom.js";
-import { premiumSearchLastSeenHighlight } from "../backpack.tf/oldUI/premiumSearchLastSeenHighlight/content.js";
+import { premiumSearchLastSeenHighlight } from "../backpack.tf/classicUI/premiumSearchLastSeenHighlight/content.js";
 import { SALE_RECENCY_CLASSES } from "../backpack.tf/shared/saleRecencyHighlight.js";
 
 // Real (trimmed) markup shape confirmed live on backpack.tf/premium/search -
-// see backpack.tf/oldUI/premiumSearchLastSeenHighlight/content.js's own
+// see backpack.tf/classicUI/premiumSearchLastSeenHighlight/content.js's own
 // header note. The CURRENT owner's own `abbr` text is the already-rendered
 // relative-time string signal #1 (the liveness border) reads - its title/
 // data-original-title attributes are irrelevant there (see

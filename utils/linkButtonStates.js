@@ -8,6 +8,9 @@ states for the item link buttons, so a missing button never looks like a bug:
   OPEN_STEAM_API_KEY_SETTINGS opens the settings page at #steam-key).
 - pricedb.io rate limited: the button shows a clock and a seconds countdown
   from pricedb.io's own Retry-After, then retries by itself.
+- An Unusual whose effect isn't known (the link catalogue's effect-unknown
+  mark): the button still links, searching every effect, with an amber "!"
+  and a title saying so (applyEffectUnknownHint).
 - pricedb.io still loading: the button already sits in its spot with its
   label and a small spinning ring, so the rest of the row never waits on
   pricedb.io's lookup (fillPricedbSlot then turns it into the link, the
@@ -18,14 +21,30 @@ these only put that element into a state and back. Colors: amber means "you
 can fix this", grey means "just wait".
 */
 
-import { isPostsTfUnresolved } from "./tf2StatsLinks/index.js";
+import { needsKeyFor, DESTINATIONS } from "./tf2StatsLinks/linkCatalogue.js";
 import { hasSteamApiKey } from "./tf2Schema.js";
 
 export const POSTS_TF_KEY_HINT_TITLE = "posts.tf needs a Steam Web API key. Click to add one (one-time setup).";
+// A page that drops an item's "The" (classic backpack.tf, the
+// create-suggestion page) needs the item schema, and so the key, for the
+// snapshot link to find it.
+export const SNAPSHOT_KEY_HINT_TITLE = "The snapshot link needs a Steam Web API key here, to get the item's exact name. Click to add one (one-time setup).";
+// A plain Unique's Steam Market listing needs its exact market name, "The"
+// included, which only the item schema (and so the key) can tell.
+export const STEAM_MARKET_KEY_HINT_TITLE = "The Steam Market link needs a Steam Web API key here, to get the item's exact name. Click to add one (one-time setup).";
+// stntrading.eu and gladiator.tf go by the same exact name (an Unusualifier's
+// taunt, read through the item schema on scrap.tf).
+export const STN_KEY_HINT_TITLE = "The stntrading.eu link needs a Steam Web API key here, to get the item's exact name. Click to add one (one-time setup).";
+export const GLADIATOR_KEY_HINT_TITLE = "The gladiator.tf link needs a Steam Web API key here, to get the item's exact name. Click to add one (one-time setup).";
 // For the single prompt shown when the stats/classifieds links need the key
 // too; it covers posts.tf as well, so posts.tf gets no hint of its own then.
 export const STATS_KEY_HINT_LABEL = "Set Steam API key for stats/classifieds";
 export const STATS_KEY_HINT_TITLE = "Stats, classifieds and posts.tf links need a Steam Web API key. Click to add one (one-time setup).";
+
+// No key advice: an unknown effect is almost always one the page doesn't show
+// (a Steam Market listing page covers every effect); a shown one resolves
+// without a key from the bundled effect table.
+export const EFFECT_UNKNOWN_HINT_TITLE = "The Unusual effect isn't known here, so this search shows every effect.";
 
 const KEY_ICON_COLOR = "#f0b429";
 const WAIT_ICON_COLOR = "#8fa3b8";
@@ -59,7 +78,7 @@ function buildIcon(paths, color) {
   return svg;
 }
 
-function buildKeyIcon() {
+function buildKeyIcon(color = KEY_ICON_COLOR) {
   return buildIcon(
     [
       ["circle", { cx: "7.5", cy: "15.5", r: "4.5" }],
@@ -67,7 +86,7 @@ function buildKeyIcon() {
       ["path", { d: "m16 7 3 3" }],
       ["path", { d: "m19 4 2 2" }],
     ],
-    KEY_ICON_COLOR
+    color
   );
 }
 
@@ -104,13 +123,15 @@ function buildClockIcon() {
 }
 
 /*
-@description: Whether posts.tf is missing ONLY because no Steam Web API key
-is saved. False for item types posts.tf doesn't cover (Kits, War Paints...)
-and when a key exists but the item still didn't resolve (e.g. a brand-new
-item) - adding a key wouldn't help there, so no hint is shown.
+@description: Whether posts.tf's key hint belongs on the page: the link
+catalogue says posts.tf "needs a key" (its defindex wasn't looked up) and no
+key is saved. False for items posts.tf doesn't cover (Kits, War Paints...)
+and when a key exists but the lookup still missed (e.g. a brand-new item):
+adding a key wouldn't help there, so no hint is shown.
+@param {Object} links - the link catalogue's linksFor result.
 */
-export async function postsTfNeedsApiKey(classifiedsFilters, postsTfHref) {
-  if (!isPostsTfUnresolved(classifiedsFilters, postsTfHref)) return false;
+export async function postsTfNeedsApiKey(links) {
+  if (!needsKeyFor(links, DESTINATIONS.POSTS_TF)) return false;
   return !(await hasSteamApiKey());
 }
 
@@ -134,26 +155,70 @@ function onKeyHintActivate(event) {
 label + amber key icon, explanatory title, and click/Enter/Space opens the
 key settings. Safe to call repeatedly on the same element (a reused tooltip
 node).
+@param {string} [iconColor] - the key's color; the amber default suits the
+dark buttons most sites use. A light button (stntrading.eu's yellow) passes
+"currentColor", so the key takes the button's own text color.
+@param {string} [opacity] - how far the button is dimmed.
 */
-export function applyApiKeyHint(button, { label, title }) {
+export function applyApiKeyHint(button, { label, title, iconColor = KEY_ICON_COLOR, opacity = "0.7" }) {
   stopRetryCountdown(button);
   clearLoadingMarks(button);
   button.removeAttribute("href");
   button.removeAttribute("target");
   button.textContent = label;
-  button.appendChild(buildKeyIcon());
+  button.appendChild(buildKeyIcon(iconColor));
   button.title = title;
   button.setAttribute("role", "button");
   button.tabIndex = 0;
-  button.style.opacity = "0.7";
+  button.style.opacity = opacity;
   button.style.cursor = "pointer";
   button.dataset.tf2teNeedsKey = "1";
+  // The label rewrite above dropped any effect-unknown icon, and the title
+  // now explains the key.
+  delete button.dataset.tf2teEffectUnknown;
 
   if (!button.dataset.tf2teKeyHintBound) {
     button.addEventListener("click", onKeyHintActivate);
     button.addEventListener("keydown", onKeyHintActivate);
     button.dataset.tf2teKeyHintBound = "1";
   }
+}
+
+const EFFECT_UNKNOWN_ICON_CLASS = "tf2te-effect-unknown-icon";
+
+/*
+@description: Turns the effect-unknown mark on or off on a link button that
+stays a working link: an amber "!" after the label and an explaining title.
+Safe to call repeatedly on the same element (a reused tooltip button whose
+item changed).
+@param {boolean} isUnknown - the link catalogue's effectUnknownFor.
+@param {string} [iconColor] - as applyApiKeyHint's.
+*/
+export function applyEffectUnknownHint(button, isUnknown, { iconColor = KEY_ICON_COLOR } = {}) {
+  if (!button) return button;
+  if (!isUnknown) {
+    // Most buttons were never marked: nothing to undo.
+    if (button.dataset?.tf2teEffectUnknown !== "1") return button;
+    delete button.dataset.tf2teEffectUnknown;
+    button.querySelector?.(`.${EFFECT_UNKNOWN_ICON_CLASS}`)?.remove();
+    button.removeAttribute("title");
+    return button;
+  }
+  button.dataset.tf2teEffectUnknown = "1";
+  button.title = EFFECT_UNKNOWN_HINT_TITLE;
+  if (!button.querySelector?.(`.${EFFECT_UNKNOWN_ICON_CLASS}`)) {
+    const svg = buildIcon(
+      [
+        ["circle", { cx: "12", cy: "12", r: "9" }],
+        ["path", { d: "M12 7.5v5.5" }],
+        ["path", { d: "M12 16.5v.01" }],
+      ],
+      iconColor
+    );
+    svg.setAttribute("class", EFFECT_UNKNOWN_ICON_CLASS);
+    button.appendChild(svg);
+  }
+  return button;
 }
 
 export function applyPostsTfKeyHint(button, label = "posts.tf") {

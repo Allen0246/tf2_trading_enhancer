@@ -12,13 +12,17 @@ globalThis.chrome = {
         return {
           ...(savedSteamApiKey ? { steamApiKey: savedSteamApiKey } : {}),
           ...(sheenKillstreakerFilterOff ? { sheenKillstreakerFilterEnabled: false } : {}),
-          tf2SchemaCache: {
-            itemNameToDefindex: { "Summer 2026 Cosmetic Key": 5977, "Rocket Launcher": 205, "Team Captain": 378, "Apparition's Aspect": 571 },
-            defindexToItemName: {},
-            effectNameToId: { "Burning Flames": 13 },
-            fetchedAt: Date.now(),
-            schemaShapeVersion: 4,
-          },
+          ...(schemaMissing
+            ? {}
+            : {
+                tf2SchemaCache: {
+                  itemNameToDefindex: { "Summer 2026 Cosmetic Key": 5977, "Rocket Launcher": 205, "Team Captain": 378, "Apparition's Aspect": 571 },
+                  defindexToItemName: {},
+                  effectNameToId: { "Burning Flames": 13 },
+                  fetchedAt: Date.now(),
+                  schemaShapeVersion: 4,
+                },
+              }),
         };
       },
       async set() {},
@@ -52,6 +56,8 @@ let pricedbRateLimited = false;
 let pricedbRetryAfterMs;
 // Whether a Steam Web API key is "saved" (the posts.tf key hint reads it).
 let savedSteamApiKey = null;
+// No saved schema and no key: nothing can be looked up.
+let schemaMissing = false;
 // The popup's Sheen/Killstreaker filtering toggle, switched off.
 let sheenKillstreakerFilterOff = false;
 
@@ -64,6 +70,7 @@ function findStateButton(label, { needsKey = false } = {}) {
 
 const { itemQuickLinks } = await import("../marketplace.tf/itemQuickLinks/content.js");
 const { __resetPricedbCacheForTests } = await import("../utils/pricedb.js");
+const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
 
 // Same hand-rolled fake DOM every other quick-links test file in this repo
 // already uses (see tests/addGladiatorButton.test.js's own header comment
@@ -325,10 +332,9 @@ test("adds gladiator.tf/pricedb.io/stntrading.eu/mannco.store/Steam Market butto
 
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Non-Craftable+Summer+2026+Cosmetic+Key");
   assert.equal(getQuickLink("pricedb.io")?.href, "https://pricedb.io/item/5977%3B6%3Buncraftable");
-  // stntrading.eu's own general-case href reuses buildSteamMarketName, which
-  // strips the "Non-Craftable " prefix (Steam's own market_hash_name
-  // convention - already established/tested behavior, not new here).
-  assert.equal(getQuickLink("stntrading.eu")?.href, "https://stntrading.eu/item/tf2/Summer+2026+Cosmetic+Key");
+  // stntrading.eu keeps Non-Craftable in front (confirmed live 2026-12-15:
+  // .../item/tf2/Non-Craftable+Camera+Beard).
+  assert.equal(getQuickLink("stntrading.eu")?.href, "https://stntrading.eu/item/tf2/Non-Craftable+Summer+2026+Cosmetic+Key");
   assert.ok(getQuickLink("mannco.store"));
   assert.ok(getQuickLink("Steam Market"));
   // "Non-Craftable " comes from the href's own craftable=0 param, matching
@@ -409,6 +415,28 @@ test("with no Steam Web API key, an item posts.tf can't resolve gets posts.tf's 
   const hint = findStateButton("posts.tf", { needsKey: true });
   assert.ok(hint, "expected posts.tf's key hint");
   assert.match(hint.title, /Steam Web API key/);
+});
+
+// The name comes from the native BackpackTF button, which drops an item's
+// "The", so without the schema a bare name's listing can't be known.
+test("with no schema, a bare Unique name's Steam Market button is the key hint instead of a listing that may not exist", async () => {
+  installGlobals();
+  schemaMissing = true;
+  __resetSchemaCacheForTests();
+  try {
+    const { container } = buildTitleContainer({ href: "https://next.backpack.tf/stats?item=Team+Captain&craftable=1&quality=6" });
+    global.document = makeDocument([container]);
+
+    itemQuickLinks();
+    await flush();
+
+    const hint = findStateButton("Steam Market", { needsKey: true });
+    assert.ok(hint, "expected the Steam Market key hint");
+    assert.match(hint.title, /Steam Market link needs a Steam Web API key/);
+  } finally {
+    schemaMissing = false;
+    __resetSchemaCacheForTests();
+  }
 });
 
 test("with a key saved, an item posts.tf still can't resolve gets no key hint", async () => {
@@ -614,8 +642,9 @@ for (const href of [
 
 // Confirmed live (user-provided correct link) for a Strange Professional
 // Killstreak Australium Rocket Launcher: "Australium" in the search text, the
-// killstreak tier as its own param, no quality param.
-test("REGRESSION: an Australium's mannco.store link searches 'Australium {weapon}' with its killstreak tier and no quality", async () => {
+// killstreak tier as its own param. Searching the bare weapon found the plain
+// one. quality=Strange was later confirmed live to still show the Australiums.
+test("REGRESSION: an Australium's mannco.store link searches 'Australium {weapon}' with its killstreak tier", async () => {
   installGlobals();
   const { container } = buildTitleContainer({
     href: "https://next.backpack.tf/stats?item=Rocket+Launcher&craftable=1&quality=11&killstreakTier=3&australium=1",
@@ -625,23 +654,26 @@ test("REGRESSION: an Australium's mannco.store link searches 'Australium {weapon
   itemQuickLinks();
   await flush();
 
-  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Rocket+Launcher&killstreak=Professional+Killstreak");
+  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Rocket+Launcher&quality=Strange&festivized=No+festivized&killstreak=Professional+Killstreak&warpaints=No+WarPaints");
 });
 
-for (const [tier, value] of [[2, "Specialized+Killstreak"], [1, "Killstreak"]]) {
-  test(`a non-Australium killstreak weapon's mannco.store link keeps its quality and adds killstreak=${value}`, async () => {
-    installGlobals();
-    const { container } = buildTitleContainer({
-      href: `https://next.backpack.tf/stats?item=Rocket+Launcher&craftable=1&quality=11&killstreakTier=${tier}`,
-    });
-    global.document = makeDocument([container]);
-
-    itemQuickLinks();
-    await flush();
-
-    assert.equal(getQuickLink("mannco.store")?.href, `https://mannco.store/tf2?search=Rocket+Launcher&quality=Strange&killstreak=${value}`);
+// The tier comes off the BackpackTF button's own killstreakTier param; the
+// tier-to-value table itself is tests/linkCatalogue.test.js's.
+test("a non-Australium killstreak weapon's mannco.store link keeps its quality and adds its killstreak tier", async () => {
+  installGlobals();
+  const { container } = buildTitleContainer({
+    href: "https://next.backpack.tf/stats?item=Rocket+Launcher&craftable=1&quality=11&killstreakTier=2",
   });
-}
+  global.document = makeDocument([container]);
+
+  itemQuickLinks();
+  await flush();
+
+  assert.equal(
+    getQuickLink("mannco.store")?.href,
+    "https://mannco.store/tf2?search=Rocket+Launcher&quality=Strange&festivized=No+festivized&killstreak=Specialized+Killstreak&warpaints=No+WarPaints"
+  );
+});
 
 // Confirmed live: for a Strangifier the native BackpackTF button's href is
 // only "?item=Strangifier&quality=6" (no target), so every link searched the
@@ -701,7 +733,7 @@ test("REGRESSION: a Killstreak item's Sheen/Killstreaker (ids in the BackpackTF 
   );
   assert.equal(
     getQuickLink("mannco.store")?.href,
-    "https://mannco.store/tf2?search=Australium+Black+Box&killstreak=Professional+Killstreak&sheen=Hot+Rod&killstreaker=Tornado"
+    "https://mannco.store/tf2?search=Australium+Black+Box&quality=Strange&festivized=No+festivized&killstreak=Professional+Killstreak&warpaints=No+WarPaints&sheen=Hot+Rod&killstreaker=Tornado"
   );
   // Killstreaker first, then Sheen - the same q= order confirmed live for Kits.
   assert.equal(
@@ -721,14 +753,14 @@ test("with Sheen/Killstreaker filtering switched off in the popup, those links k
     await flush();
 
     assert.doesNotMatch(getQuickLink("📰")?.href ?? "", /sheen=|killstreaker=/);
-    assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Black+Box&killstreak=Professional+Killstreak");
+    assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Black+Box&quality=Strange&festivized=No+festivized&killstreak=Professional+Killstreak&warpaints=No+WarPaints");
     assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/Strange%20Professional%20Killstreak%20Australium%20Black%20Box");
   } finally {
     sheenKillstreakerFilterOff = false;
   }
 });
 
-test("a plain item's mannco.store link is unchanged (name + quality, no killstreak param)", async () => {
+test("a plain item's mannco.store link searches its name and quality, as not Festivized, not Killstreak, no War Paint", async () => {
   installGlobals();
   const { container } = buildTitleContainer();
   global.document = makeDocument([container]);
@@ -736,7 +768,7 @@ test("a plain item's mannco.store link is unchanged (name + quality, no killstre
   itemQuickLinks();
   await flush();
 
-  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique");
+  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique&festivized=No+festivized&killstreak=No&warpaints=No+WarPaints");
 });
 
 // The rest of the row no longer waits for pricedb.io's lookup: its slot
@@ -824,7 +856,7 @@ test("REGRESSION: a Festivized item (named in the page title) gets festivized=1 
     nextClassifieds?.href,
     "https://next.backpack.tf/classifieds?itemName=Black+Box&quality=11&tradable=1&craftable=1&australium=1&killstreakTier=1&festivized=1&particle=none&texture=none&spell=none&paint=none"
   );
-  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Black+Box&killstreak=Killstreak&festivized=Festivized");
+  assert.equal(getQuickLink("mannco.store")?.href, "https://mannco.store/tf2?search=Australium+Black+Box&quality=Strange&festivized=Festivized&killstreak=Killstreak&warpaints=No+WarPaints");
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Strange+Festivized+Killstreak+Australium+Black+Box");
 });
 

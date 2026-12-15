@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifiedsSearchFilter } from "../backpack.tf/oldUI/classifiedsSearchFilter/content.js";
+import { classifiedsSearchFilter } from "../backpack.tf/classicUI/classifiedsSearchFilter/content.js";
 
 // Minimal hand-rolled fakes (see tests/oldUiSpellFilterToggle.test.js's own
 // header note on why this repo hand-rolls rather than pulling in jsdom) -
@@ -8,7 +8,7 @@ import { classifiedsSearchFilter } from "../backpack.tf/oldUI/classifiedsSearchF
 // note confirms live against real backpack.tf/classifieds pages.
 //
 // content.js now inserts its own input via the REAL
-// ../backpack.tf/oldUI/classifiedsControlsRow.js (imported relatively, not
+// ../backpack.tf/classicUI/classifiedsControlsRow.js (imported relatively, not
 // mocked here) rather than managing its own insertion chain - so this
 // file's own fake `document` only needs to satisfy THAT module's own
 // requirements; the row's own fallback chain (nav vs #search-crumbs vs

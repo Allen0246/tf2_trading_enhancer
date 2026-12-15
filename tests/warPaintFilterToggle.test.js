@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { warPaintFilterToggle, __resetWarPaintFilterToggleForTests } from "../backpack.tf/nextUI/warPaintFilterToggle/content.js";
+import { warPaintFilterToggle } from "../backpack.tf/nextUI/warPaintFilterToggle/content.js";
 
 // Minimal hand-rolled fakes, mirroring tests/spellFilterToggle.test.js's own
 // fixtures (see that file's own header note on why this repo hand-rolls
@@ -82,9 +82,27 @@ function fakePanel({ noWarPaint = null, warPaintsCategory = null, hasAnyOption =
   };
 }
 
-function fakeTraitFilter(panel, domCtl) {
+
+// The column's own label in the filter bar: one chip per ticked option
+// (".special-attribute__name"), or a placeholder when none is ticked
+// (confirmed-live shape, see ../backpack.tf/nextUI/shared/traitFilterPanel.js).
+function fakeColumnLabel(options) {
+  const ticked = () => Object.entries(options).filter(([, li]) => li.isChecked()).map(([name]) => name);
   return {
-    querySelector: (selector) => (selector === ".p-multiselect-trigger" ? { click: () => domCtl.setOpenPanel(panel) } : null),
+    classList: { contains: (cls) => cls === "p-placeholder" && ticked().length === 0 },
+    querySelectorAll: (selector) => (selector === ".special-attribute__name" ? ticked().map((name) => ({ textContent: `\n    ${name}\n  ` })) : []),
+  };
+}
+
+// options: the column's {name: fakeLi}, so its label shows what's ticked.
+function fakeTraitFilter(panel, domCtl, options = {}) {
+  const label = fakeColumnLabel(options);
+  return {
+    querySelector: (selector) => {
+      if (selector === ".p-multiselect-trigger") return { click: () => domCtl.setOpenPanel(panel) };
+      if (selector === ".p-multiselect-label") return label;
+      return null;
+    },
   };
 }
 
@@ -98,7 +116,6 @@ class FakeMutationObserver {
 FakeMutationObserver.instances = [];
 
 function setupDom({ leftContents = [], traitFilters = [], addFiltersButton = null, href } = {}) {
-  __resetWarPaintFilterToggleForTests(); // module-level `active` would otherwise leak across tests
   FakeMutationObserver.instances = [];
   global.MutationObserver = FakeMutationObserver;
 
@@ -229,7 +246,7 @@ test("clicking the button when the War Paints column is already visible opens it
   const domCtl = setupDom({ leftContents: [leftContent], href: "https://next.backpack.tf/classifieds" });
   const panel = fakePanel({ noWarPaint }, domCtl);
   domCtl.setOpenPanel(null);
-  const traitFilter = fakeTraitFilter(panel, domCtl);
+  const traitFilter = fakeTraitFilter(panel, domCtl, { "No War Paint": noWarPaint });
   global.document.querySelectorAll = (selector) => {
     if (selector === ".p-paginator-left-content") return [leftContent];
     if (selector === ".trait-filter") return [traitFilter];
@@ -336,4 +353,47 @@ test("gives up quietly (no throw) when neither an existing War Paints trait-filt
 
   warPaintFilterToggle();
   await assert.doesNotReject(() => Promise.resolve(leftContent.lastAppended()._click()));
+});
+
+// Reported live 2026-12-13: "No War Paint" applied through the site's own
+// dropdown (or a link, or before a reload) left the button saying "Hide War
+// Paint items". The label follows the column's own chip.
+test("REGRESSION: the label follows 'No War Paint' set through the site's own dropdown, not only this button's clicks", () => {
+  const noWarPaint = fakeLi({ hasItemTraitName: true, checked: false });
+  const referenceButton = { className: "btn btn-outline-brand btn-sm" };
+  const leftContent = fakeLeftContent(referenceButton);
+  const domCtl = setupDom({ leftContents: [leftContent], href: "https://next.backpack.tf/classifieds" });
+  const traitFilter = fakeTraitFilter(fakePanel({ noWarPaint }, domCtl), domCtl, { "No War Paint": noWarPaint });
+  global.document.querySelectorAll = (selector) => {
+    if (selector === ".p-paginator-left-content") return [leftContent];
+    if (selector === ".trait-filter") return [traitFilter];
+    return [];
+  };
+
+  warPaintFilterToggle();
+  assert.equal(leftContent.lastAppended().textContent, "Hide War Paint items");
+
+  noWarPaint.click(); // ticked in the site's own dropdown
+  FakeMutationObserver.instances[0].cb();
+  assert.equal(leftContent.lastAppended().textContent, "Show War Paint items");
+
+  noWarPaint.click(); // and unticked there again
+  FakeMutationObserver.instances[0].cb();
+  assert.equal(leftContent.lastAppended().textContent, "Hide War Paint items");
+});
+
+test("a page that opens with 'No War Paint' already applied says 'Show War Paint items' from the start", () => {
+  const noWarPaint = fakeLi({ hasItemTraitName: true, checked: true });
+  const referenceButton = { className: "btn btn-outline-brand btn-sm" };
+  const leftContent = fakeLeftContent(referenceButton);
+  const domCtl = setupDom({ leftContents: [leftContent], href: "https://next.backpack.tf/classifieds" });
+  const traitFilter = fakeTraitFilter(fakePanel({ noWarPaint }, domCtl), domCtl, { "No War Paint": noWarPaint });
+  global.document.querySelectorAll = (selector) => {
+    if (selector === ".p-paginator-left-content") return [leftContent];
+    if (selector === ".trait-filter") return [traitFilter];
+    return [];
+  };
+
+  warPaintFilterToggle();
+  assert.equal(leftContent.lastAppended().textContent, "Show War Paint items");
 });

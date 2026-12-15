@@ -21,14 +21,19 @@ globalThis.chrome = {
 
 const {
   postsTfNeedsApiKey,
+  applyApiKeyHint,
   applyPostsTfKeyHint,
   clearPostsTfKeyHint,
   startRetryCountdown,
   clearRetryCountdown,
   applyLoadingState,
   fillPricedbSlot,
+  applyEffectUnknownHint,
   POSTS_TF_KEY_HINT_TITLE,
+  EFFECT_UNKNOWN_HINT_TITLE,
 } = await import("../utils/linkButtonStates.js");
+const { buildItemIdentity, ITEM_KINDS } = await import("../utils/tf2StatsLinks/itemIdentity.js");
+const { linksFor } = await import("../utils/tf2StatsLinks/linkCatalogue.js");
 
 // Just the surface the helpers touch.
 class FakeElement {
@@ -64,6 +69,10 @@ class FakeElement {
     delete this._attrs[name];
     if (name === "title") delete this.title;
   }
+  // Class selectors on direct children only, skipping removed ones.
+  querySelector(selector) {
+    return this.children.find((c) => !c.removed && c._attrs?.class === selector.slice(1)) ?? null;
+  }
   addEventListener(type, fn) {
     (this.listeners[type] ||= []).push(fn);
   }
@@ -85,17 +94,30 @@ class FakeElement {
 }
 globalThis.document = { createElementNS: (_ns, tag) => new FakeElement(tag) };
 
-test("postsTfNeedsApiKey: only for a covered item type with no link AND no saved key", async () => {
-  const plainHat = { itemName: "Brotherhood of Arms", quality: "Unique" };
+test("postsTfNeedsApiKey: only when the link catalogue says posts.tf needs a key AND no key is saved", async () => {
+  const plainHat = buildItemIdentity("Brotherhood of Arms", null);
   savedSteamApiKey = null;
-  assert.equal(await postsTfNeedsApiKey(plainHat, null), true);
-  assert.equal(await postsTfNeedsApiKey(plainHat, "https://posts.tf/..."), false, "already linked");
-  assert.equal(await postsTfNeedsApiKey({ ...plainHat, killstreakKit: true }, null), false, "type posts.tf doesn't cover");
-  assert.equal(await postsTfNeedsApiKey(null, null), false);
+  assert.equal(await postsTfNeedsApiKey(linksFor(plainHat)), true, "no defindex");
+  assert.equal(await postsTfNeedsApiKey(linksFor({ ...plainHat, defindex: 30062 })), false, "already linked");
+  assert.equal(await postsTfNeedsApiKey(linksFor({ ...plainHat, kind: ITEM_KINDS.KILLSTREAK_KIT })), false, "an item posts.tf doesn't cover");
+  assert.equal(await postsTfNeedsApiKey(linksFor(null)), false);
 
   savedSteamApiKey = "ABC123";
-  assert.equal(await postsTfNeedsApiKey(plainHat, null), false, "a key is saved - a key wouldn't help");
+  assert.equal(await postsTfNeedsApiKey(linksFor(plainHat)), false, "a key is saved - a key wouldn't help");
   savedSteamApiKey = null;
+});
+
+// A light button (stntrading.eu's yellow) hides the default amber key.
+test("applyApiKeyHint draws an amber key dimmed to 0.7 by default, or the given icon color and dimming", () => {
+  const plain = new FakeElement("span");
+  applyApiKeyHint(plain, { label: "posts.tf", title: "t" });
+  assert.equal(plain.children.at(-1).getAttribute("stroke"), "#f0b429");
+  assert.equal(plain.style.opacity, "0.7");
+
+  const onYellow = new FakeElement("span");
+  applyApiKeyHint(onYellow, { label: "posts.tf", title: "t", iconColor: "currentColor", opacity: "0.85" });
+  assert.equal(onYellow.children.at(-1).getAttribute("stroke"), "currentColor");
+  assert.equal(onYellow.style.opacity, "0.85");
 });
 
 test("the key hint opens settings on click and on Enter/Space, but ignores other keys", () => {
@@ -223,4 +245,29 @@ test("fillPricedbSlot turns a 429 into the countdown, then loads again in place 
   } finally {
     mock.timers.reset();
   }
+});
+
+test("applyEffectUnknownHint: marks a link that searches every effect (title + one icon), stays a link, and unmarks again", () => {
+  const button = new FakeElement("a");
+  button.textContent = "marketplace.tf";
+  button.setAttribute("href", "https://marketplace.tf/browse/tf2?squality%5B%5D=5");
+
+  applyEffectUnknownHint(button, false);
+  assert.equal(button.title, undefined);
+  assert.equal(button.children.length, 1);
+
+  applyEffectUnknownHint(button, true);
+  applyEffectUnknownHint(button, true); // a reused tooltip button: still one icon
+  assert.equal(button.title, EFFECT_UNKNOWN_HINT_TITLE);
+  assert.equal(button.children.filter((c) => !c.removed).length, 2);
+  assert.equal(button.getAttribute("href"), "https://marketplace.tf/browse/tf2?squality%5B%5D=5");
+
+  applyEffectUnknownHint(button, false);
+  assert.equal(button.title, undefined);
+  assert.equal(button.dataset.tf2teEffectUnknown, undefined);
+  assert.equal(button.children.filter((c) => !c.removed).length, 1);
+});
+
+test("applyEffectUnknownHint: no button (a link that didn't build) is left alone", () => {
+  assert.equal(applyEffectUnknownHint(null, true), null);
 });

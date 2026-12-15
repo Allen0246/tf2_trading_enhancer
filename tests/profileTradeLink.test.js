@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { profileTradeLink } from "../backpack.tf/oldUI/profileTradeLink/content.js";
+import { profileTradeLink } from "../backpack.tf/classicUI/profileTradeLink/content.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why
 // this repo hand-rolls rather than pulling in jsdom).

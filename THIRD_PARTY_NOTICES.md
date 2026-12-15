@@ -38,8 +38,8 @@ SOFTWARE.
 Several classic backpack.tf features follow features of
 [backpack.tf Miscellaneous Extensions](https://github.com/NetroScript/backpack.tf-miscellaneous-extensions)
 by NetroScript: the extra inventory "Group by" options
-(`backpack.tf/oldUI/inventoryGroupBy/`), the spell highlight borders
-(`backpack.tf/oldUI/spellHighlight/`, `backpack.tf/nextUI/spellHighlight/`),
+(`backpack.tf/classicUI/inventoryGroupBy/`), the spell highlight borders
+(`backpack.tf/classicUI/spellHighlight/`, `backpack.tf/nextUI/spellHighlight/`),
 the class filters on effect pages, the Premium Search skin autocomplete, the
 Killstreak tier buttons and the trade offer link on profiles. They were
 written anew for this extension, not copied, and extended to both backpack.tf

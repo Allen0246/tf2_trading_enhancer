@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { addPricedbButton } from "../backpack.tf/oldUI/addPricedbButton/content.js";
+import { addPricedbButton } from "../backpack.tf/classicUI/addPricedbButton/content.js";
 import { __resetPricedbCacheForTests } from "../utils/pricedb.js";
 
 // Same hand-rolled fake DOM as tests/addGladiatorButtonOldUI.test.js /

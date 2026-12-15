@@ -29,11 +29,11 @@ globalThis.fetch = async () => ({ json: async () => [] });
 // defaultNotes.js, tested on its own). Stubbed here so the fetch stubs below
 // only ever see publish requests, as these tests count them.
 let defaultNotesForTests = "";
-mock.module("../backpack.tf/oldUI/listingQueue/defaultNotes.js", {
+mock.module("../backpack.tf/classicUI/listingQueue/defaultNotes.js", {
   namedExports: { fetchDefaultListingNotes: async () => defaultNotesForTests },
 });
 
-const { listingQueue, __resetListingQueueForTests } = await import("../backpack.tf/oldUI/listingQueue/content.js");
+const { listingQueue, __resetListingQueueForTests } = await import("../backpack.tf/classicUI/listingQueue/content.js");
 
 const realSetTimeout = setTimeout;
 
@@ -66,7 +66,7 @@ async function flush(ticks = 8) {
 // Confirmed live shape: #backpack > li.item[data-defindex][data-id]
 // [data-name][class~="q-440-{qualityId}"], an Unusual also carrying
 // data-effect_name, every tile carrying data-price (see
-// ../../../backpack.tf/oldUI/listingQueue/priceHint.js's own header note).
+// ../../../backpack.tf/classicUI/listingQueue/priceHint.js's own header note).
 function buildItemEl({
   assetId = "1001",
   defindex = "205",

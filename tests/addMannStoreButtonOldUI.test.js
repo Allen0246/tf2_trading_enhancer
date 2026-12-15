@@ -27,7 +27,7 @@ function fireSheenKillstreakerFilterChange(enabled) {
   sheenKillstreakerOnChangedListeners.slice().forEach((fn) => fn(changes, "local"));
 }
 
-import { addMannStoreButton } from "../backpack.tf/oldUI/addMannStoreButton/content.js";
+import { addMannStoreButton } from "../backpack.tf/classicUI/addMannStoreButton/content.js";
 
 // Same hand-rolled fake DOM as tests/addGladiatorButtonOldUI.test.js /
 // tests/addMarketplaceButtonOldUI.test.js.
@@ -287,6 +287,17 @@ test("plain Strange item: search/quality set, killstreak/warpaints default to th
   assert.equal(params.has("effect"), false);
 });
 
+test("a Non-Craftable item (craftable=-1) searches mannco.store's 'Uncraftable {name}' (confirmed live naming)", async () => {
+  installGlobals();
+  const { content } = buildPopover({ itemName: "Camera Beard", quality: 6, craftable: "-1" });
+  global.document = makeDocument([content]);
+
+  addMannStoreButton();
+  await flush();
+
+  assert.equal(mannStoreParams(getMannStoreButton(content)).get("search"), "Uncraftable Camera Beard");
+});
+
 test("Killstreak tier reads straight from killstreak_tier, no Sheen/Killstreaker inference needed", async () => {
   installGlobals();
   const { content, additionalLinks } = buildPopover({ itemName: "Rocket Launcher", quality: 11, killstreakTier: 2 });
@@ -431,7 +442,7 @@ test("REGRESSION: Australium is manually prepended into the search text (classic
 // popover's own ".popover-title" carries the item's real full name, read via
 // the outer ".popover" container since it's a SIBLING of ".popover-content",
 // not a descendant.
-test("reads the popover's own title text for a target-item tool (Strangifier), bare-searching its full name with no quality/killstreak/warpaints structure", async () => {
+test("reads the popover's own title text for a target-item tool (Strangifier), searching its full name, quality Unique, no killstreak/warpaints structure", async () => {
   installGlobals();
   const { content, additionalLinks } = buildPopover({ itemName: "Strangifier", quality: 6 });
   const popover = wrapWithPopoverTitle(content, "Third Degree Strangifier");
@@ -442,7 +453,7 @@ test("reads the popover's own title text for a target-item tool (Strangifier), b
 
   const params = mannStoreParams(getMannStoreButton(content));
   assert.equal(params.get("search"), "Third Degree Strangifier");
-  assert.equal(params.has("quality"), false);
+  assert.equal(params.get("quality"), "Unique");
   assert.equal(params.has("killstreak"), false);
   assert.equal(params.has("warpaints"), false);
 });
@@ -460,7 +471,7 @@ test("REGRESSION: a target-item tool whose item param is just the target weapon 
 
   const params = mannStoreParams(getMannStoreButton(content));
   assert.equal(params.get("search"), "Pretty Boy's Pocket Pistol Strangifier");
-  assert.equal(params.has("quality"), false);
+  assert.equal(params.get("quality"), "Unique");
 });
 
 test("falls back to the bare tool name for a target-item tool when the popover has no title element at all (markup changed)", async () => {

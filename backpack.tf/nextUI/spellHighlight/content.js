@@ -1,7 +1,7 @@
 /*
 @description: On next.backpack.tf, adds a colored dotted bottom border to
 any item tile that has a spell attached - green for one, red for two.
-Same idea as ../../oldUI/spellHighlight/content.js, rebuilt against
+Same idea as ../../classicUI/spellHighlight/content.js, rebuilt against
 next.backpack.tf's own real markup rather than assumed to carry an
 equivalent to classic UI's data-spell_1/data-spell_2 (it doesn't - confirmed
 live, an item tile has no plain spell attribute of its own at all).

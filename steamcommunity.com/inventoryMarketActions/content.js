@@ -49,7 +49,7 @@ import {
   readVisibleTitleText,
   isSelectedItemUnusual,
 } from "../itemQuickLinks/content.js";
-import { resolveStatsAndClassifieds, createSteamMarketLink } from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../utils/tf2StatsLinks/index.js";
 import { hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { fetchListingOrderBook, formatMinorUnitsLike, parseMarketPriceText, isWholeUnitCurrency } from "../shared/marketListingOrderBook.js";
 
@@ -316,12 +316,10 @@ async function submitMarketListing(appId, contextId, assetId, sellerPriceCents) 
 }
 
 /*
-@description: Resolves a TF2 item's real market_hash_name - reuses
-resolveStatsAndClassifieds/createSteamMarketLink's own already-correct name
-building (same one steamcommunity.com/itemQuickLinks's own "Steam Market"
-button uses) rather than re-deriving it, just pulling the bare name back out
-of the URL those already build instead of the full href. TF2-only (Unusual
-effect/Killstreak/paint filtering, the TF2 schema) - see this file's own
+@description: Resolves a TF2 item's real market_hash_name: the item
+identity's market name, the same one steamcommunity.com/itemQuickLinks's
+"Steam Market" button links (an Unusual's without its effect). TF2-only (the
+TF2 schema) - see this file's own
 header note on why every other game instead uses
 itemQuickLinks/content.js's own findMarketListingLinkName directly.
 @param {string} itemName - the REAL (unrenamed) item identity from
@@ -329,12 +327,9 @@ resolveRealItemName, not the on-page display title.
 @returns {Promise<?string>}
 */
 async function resolveTf2MarketHashName(itemName) {
-  const resolved = await resolveStatsAndClassifieds(itemName);
-  if (!resolved.classifiedsFilters) return null;
-
-  const steamMarketHref = createSteamMarketLink(itemName, resolved.classifiedsFilters);
-  const encodedName = new URL(steamMarketHref).pathname.split("/").pop();
-  return decodeURIComponent(encodedName);
+  // Steam's names keep an item's "The", so the market name keeps it too.
+  const resolved = await resolveStatsAndClassifieds(itemName, { shownName: itemName });
+  return resolved.itemIdentity?.marketName || null;
 }
 
 /*

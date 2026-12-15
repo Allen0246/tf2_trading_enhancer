@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addGladiatorButton } from "../backpack.tf/oldUI/addGladiatorButton/content.js";
+import { addGladiatorButton } from "../backpack.tf/classicUI/addGladiatorButton/content.js";
 
 // Same hand-rolled fake DOM (id selector, attribute-substring `*=` matcher,
 // closest/querySelectorAll/matches) as tests/addMarketplaceButtonOldUI.test.js
@@ -158,7 +158,7 @@ function getGladiatorButton(root) {
   return root.querySelector(".tf2te-gladiator-tf-button");
 }
 
-function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", australium = "-1", killstreakTier = 0 } = {}) {
+function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", australium = "-1", killstreakTier = 0, elevated = null } = {}) {
   const anchor = new FakeElement("a");
   const params = new URLSearchParams({
     item: itemName,
@@ -168,6 +168,7 @@ function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", austra
     australium,
     killstreak_tier: String(killstreakTier),
   });
+  if (elevated != null) params.set("elevated", String(elevated));
   anchor.setAttribute("href", `/classifieds?${params.toString()}`);
   return anchor;
 }
@@ -180,7 +181,7 @@ function buildItemDetailsDd(text) {
 
 // Same popover shell tests/addMarketplaceButtonOldUI.test.js's own
 // buildPopover documents.
-function buildPopover({ itemName = "Captain Space Mann", quality = 5, craftable = "1", australium = "-1", killstreakTier = 0, effectLine } = {}) {
+function buildPopover({ itemName = "Captain Space Mann", quality = 5, craftable = "1", australium = "-1", killstreakTier = 0, effectLine, elevated = null } = {}) {
   const content = new FakeElement("div");
   content.className = "popover-content";
 
@@ -188,7 +189,7 @@ function buildPopover({ itemName = "Captain Space Mann", quality = 5, craftable 
 
   const searchLinks = new FakeElement("dd");
   searchLinks.setAttribute("id", "popover-search-links");
-  searchLinks.appendChild(buildClassifiedsAnchor(itemName, { quality, craftable, australium, killstreakTier }));
+  searchLinks.appendChild(buildClassifiedsAnchor(itemName, { quality, craftable, australium, killstreakTier, elevated }));
   content.appendChild(searchLinks);
 
   const additionalLinks = new FakeElement("dd");
@@ -244,6 +245,20 @@ test("Non-Craftable prefix comes first", async () => {
 
   const url = new URL(getGladiatorButton(content).getAttribute("href"), "https://gladiator.tf/");
   assert.equal(url.searchParams.get("item"), "Non-Craftable Strange Voodoo Juju");
+});
+
+// Seen live (2026-12-15): Strange Jellyfish Field Lil' Bitey searched
+// "Jellyfish Field Lil' Bitey"; its classifieds link says elevated=11.
+test("REGRESSION: a Strange Unusual keeps 'Strange' in front of its effect", async () => {
+  installGlobals();
+  const { content } = buildPopover({ itemName: "Lil' Bitey", quality: 5, effectLine: "Jellyfish Field", elevated: 11 });
+  global.document = makeDocument([content]);
+
+  addGladiatorButton();
+  await flush();
+
+  const url = new URL(getGladiatorButton(content).getAttribute("href"), "https://gladiator.tf/");
+  assert.equal(url.searchParams.get("item"), "Strange Jellyfish Field Lil' Bitey");
 });
 
 test("REGRESSION: an Unusual substitutes the popover's own known Effect name in place of the literal quality word 'Unusual'", async () => {

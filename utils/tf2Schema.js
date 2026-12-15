@@ -359,6 +359,25 @@ export async function getCanonicalItemName(itemName) {
 }
 
 /*
+@description: A bare item name with its "The" added back, when the schema
+has one for it ("All-Father" -> "The All-Father"). backpack.tf's URLs,
+Classifieds links and tooltips drop the article, but Steam's market name
+and next.backpack.tf's snapshot pages keep it for a plain Unique (confirmed
+live). Only for a bare name: nothing in front ever takes a "The" ("Strange
+All-Father"). The resolver uses it to settle the item identity's takesThe.
+
+@returns {Promise<string|null>} the name with "The", the name unchanged when
+the schema has no "The" for it, or null when the schema can't be read at all
+(no Steam Web API key and no saved copy), so the caller can ask for the key
+instead of guessing.
+*/
+export async function nameWithSchemaArticle(name) {
+  if (!(await hasSchemaAccess())) return null;
+  const canonical = await getCanonicalItemName(name);
+  return canonical === `The ${name}` ? canonical : name;
+}
+
+/*
 @description: Looks up an item's display name by its defindex (e.g. 206 ->
 "Grenade Launcher") - the reverse of getItemDefindex, used for Decorated
 Weapons (War Paint skins), whose display name is "{Skin Name} {Weapon Name}

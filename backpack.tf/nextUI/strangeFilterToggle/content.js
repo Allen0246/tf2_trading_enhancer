@@ -5,7 +5,7 @@ PrimeVue paginator's .p-paginator-left-content, alongside
 ../spellFilterToggle/content.js's own button), hiding every listing whose
 own item carries an Elevated Quality of "Strange" via style.display = "none"
 (reversible by clicking again) - the same show-by-default, hide-on-click
-mechanism ../../oldUI/strangeFilterToggle/content.js already established for
+mechanism ../../classicUI/strangeFilterToggle/content.js already established for
 classic backpack.tf, mirrored here since (unlike Spells, see below) this UI
 has no native filter VALUE this can drive instead.
 
@@ -18,7 +18,7 @@ filter the page down to ONLY Strange-elevated listings - the opposite of what a 
 and with no "absence" value to check instead, the native filter mechanism
 ../killstreakTierFilter/content.js and ../spellFilterToggle/content.js both
 drive can't be used to HIDE Strange listings here. So this reads the same
-confirmed-live signal ../../oldUI/strangeFilterToggle/content.js's own header
+confirmed-live signal ../../classicUI/strangeFilterToggle/content.js's own header
 note documents finding on classic backpack.tf (an item carrying an Elevated
 Quality of "Strange"), just under this UI's own different markup: an
 "item__elevated_strange" class on the listing's own ".item" element

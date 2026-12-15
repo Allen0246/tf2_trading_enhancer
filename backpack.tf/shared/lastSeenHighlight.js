@@ -1,6 +1,6 @@
 /*
 @description: Shared classification/coloring logic for the "Premium Search"
-last-seen highlighter (backpack.tf/oldUI/premiumSearchLastSeenHighlight and
+last-seen highlighter (backpack.tf/classicUI/premiumSearchLastSeenHighlight and
 backpack.tf/nextUI/premiumSearchLastSeenHighlight) - Premium Search finds who
 currently (and previously) owns a specific item, so the whole point is
 judging how LIVE a listed candidate actually is before spending time on it.
@@ -118,7 +118,7 @@ export function describeLiveness({ isOnline, relativeAgeText }) {
 used by the classic UI, where each result is its own bordered card (its
 existing thin native border is what's being "recolored" here).
 style.setProperty rather than a full style/className
-overwrite - same reasoning ../oldUI/spellHighlight/content.js's own header
+overwrite - same reasoning ../classicUI/spellHighlight/content.js's own header
 note already established for border-bottom: a real listing already carries
 its own inline background/border styling elsewhere, so only ever touching
 this ONE property leaves the rest untouched. The shorthand also resets

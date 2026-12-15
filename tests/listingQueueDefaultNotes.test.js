@@ -4,7 +4,7 @@ import {
   parseDefaultListingNotes,
   fetchDefaultListingNotes,
   __resetDefaultListingNotesForTests,
-} from "../backpack.tf/oldUI/listingQueue/defaultNotes.js";
+} from "../backpack.tf/classicUI/listingQueue/defaultNotes.js";
 
 // Confirmed live: classic backpack.tf's /classifieds/sell/{id} page renders
 // the account's default listing notes straight into this textarea.

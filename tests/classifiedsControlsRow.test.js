@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ensureClassifiedsControlsRow } from "../backpack.tf/oldUI/classifiedsControlsRow.js";
+import { ensureClassifiedsControlsRow } from "../backpack.tf/classicUI/classifiedsControlsRow.js";
 
 // Minimal hand-rolled fakes (see tests/oldUiSpellFilterToggle.test.js's own
 // header comment for why this repo hand-rolls rather than pulling in

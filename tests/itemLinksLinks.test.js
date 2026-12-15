@@ -1,23 +1,44 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildStatsLinks,
-  buildClassifiedsHref,
-  buildNextClassifiedsHref,
-  buildSteamMarketName,
-  buildSteamMarketHref,
-  buildMarketplaceHref,
-  buildStnTradingHref,
-  buildMannStoreHref,
-  buildPostsTfLink,
-} from "../scrap.tf/itemLinks/links.js";
+import { buildSteamMarketName } from "../scrap.tf/itemLinks/links.js";
 import { buildGladiatorHref } from "../utils/tf2StatsLinks/index.js";
+import { itemIdentityFromShape } from "../scrap.tf/itemLinks/itemIdentity.js";
+import { linksFor, hrefFor, needsKeyFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../utils/tf2StatsLinks/linkCatalogue.js";
+import { schemaNameOf } from "../utils/tf2StatsLinks/itemIdentity.js";
+import { getItemDefindex } from "../utils/tf2Schema.js";
 
-// buildPostsTfLink routes through utils/tf2Schema.js's getItemDefindex, which
+// The item card's two stats links (next.backpack.tf first, as the card shows
+// them): its shape read as an item identity, then the link catalogue.
+function statsLinksOf(shape) {
+  const links = linksFor(itemIdentityFromShape(shape));
+  return [
+    { label: "next.backpack.tf stats", href: hrefFor(links, DESTINATIONS.NEXT_BACKPACK_TF_STATS) },
+    { label: "backpack.tf stats", href: hrefFor(links, DESTINATIONS.BACKPACK_TF_STATS) },
+  ];
+}
+// The item card's mannco.store link: its shape read as an item identity, then
+// the link catalogue.
+const buildMannStoreHref = (shape) => hrefFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.MANNCO_STORE);
+const buildStnTradingHref = (shape) => hrefFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.STN_TRADING);
+const buildSteamMarketHref = (shape, settings) => hrefFor(linksFor(itemIdentityFromShape(shape), settings), DESTINATIONS.STEAM_MARKET);
+// The item card's two classifieds searches, the same way.
+const buildClassifiedsHref = (shape, settings) => hrefFor(linksFor(itemIdentityFromShape(shape), settings), DESTINATIONS.BACKPACK_TF_CLASSIFIEDS);
+const buildNextClassifiedsHref = (shape, settings) => hrefFor(linksFor(itemIdentityFromShape(shape), settings), DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS);
+// The item card's marketplace.tf link, the same way.
+const marketplaceHrefOf = (shape, settings) => hrefFor(linksFor(itemIdentityFromShape(shape), settings), DESTINATIONS.MARKETPLACE);
+// The item card's posts.tf link: the identity, its defindex looked up the way
+// resolveItemDetails.js does, then the link catalogue.
+async function postsTfHrefOf(shape) {
+  const identity = itemIdentityFromShape(shape);
+  const defindex = await getItemDefindex(schemaNameOf(identity));
+  return hrefFor(linksFor({ ...identity, defindex }), DESTINATIONS.POSTS_TF);
+}
+
+// postsTfHrefOf routes through utils/tf2Schema.js's getItemDefindex, which
 // reads a schema cache off chrome.storage.local (see that file's own
 // fetchJson note on why - Firefox blocks a content script from reading a
 // cross-origin fetch() response directly). Pre-seeded here, before any test
-// calls buildPostsTfLink, with a fresh (fetchedAt: now) cache so the lookup
+// calls postsTfHrefOf, with a fresh (fetchedAt: now) cache so the lookup
 // never falls through to a real network fetch - same pattern
 // tests/addPostsTfButton.test.js's own header comment documents.
 globalThis.chrome = {
@@ -38,6 +59,7 @@ globalThis.chrome = {
               // "Australium " + "Gold" - see hasLiteralAustraliumPrefix's
               // own tests below.
               "Australium Gold": 143,
+              Strangifier: 5661,
             },
             defindexToItemName: {},
             effectNameToId: {},
@@ -71,9 +93,9 @@ function baseShape(overrides = {}) {
   return {
     qualityName: "Unique",
     isUncraft: false,
-    craftPathSegment: "Craftable",
     baseName: "Rocket Launcher",
-    encodedStatsName: encodeURIComponent("Rocket Launcher"),
+    // The schema corrected the name (a Steam Web API key is saved).
+    nameCheckedBySchema: true,
     ksPrefix: "",
     ksTier: 0,
     killstreakTierName: null,
@@ -82,14 +104,11 @@ function baseShape(overrides = {}) {
     unusualEffectName: null,
     effectId: null,
     sheenName: null,
-    sheenId: null,
     killstreakerName: null,
-    killstreakerId: null,
     level: null,
     paintName: null,
     paintEntry: null,
     spellName: null,
-    spellId: null,
     isDecoratedWeapon: false,
     skinName: null,
     wearName: null,
@@ -97,12 +116,10 @@ function baseShape(overrides = {}) {
     skinQualityName: null,
     skinHasUnusualEffect: false,
     textureId: null,
-    wearTierId: null,
     isWarPaintTool: false,
     warPaintToolSkinName: null,
     warPaintToolWearName: null,
     warPaintToolQuality: null,
-    warPaintToolQualityId: null,
     warPaintToolTextureId: null,
     hasStrangeTracking: false,
     isKillstreakKit: false,
@@ -114,11 +131,9 @@ function baseShape(overrides = {}) {
     fabricatorKitTargetName: null,
     fabricatorKitTier: null,
     fabricatorKitTierWord: null,
-    fabricatorPriceindex: null,
     isTargetTool: false,
     targetToolTargetName: null,
     targetToolDefindex: null,
-    statsUnresolved: false,
     isBotkiller: false,
     botkillerWeaponName: null,
     botkillerSlug: null,
@@ -126,49 +141,35 @@ function baseShape(overrides = {}) {
   };
 }
 
-// --- buildStatsLinks ---
+// --- stats links (scrap.tf reader + link catalogue) ---
 
-test("buildStatsLinks returns a single Steam API key prompt when statsUnresolved, declaring both stats and classifieds need it", () => {
-  const links = buildStatsLinks(baseShape({ statsUnresolved: true }));
-  assert.equal(links.length, 1);
-  assert.equal(links[0].label, "Set Steam API key for stats/classifieds");
-  // Rendered as the key hint (opens the extension's own key settings), not a
-  // link to Steam's key page.
-  assert.equal(links[0].href, null);
-  assert.equal(links[0].needsKey, true);
-  assert.match(links[0].title, /Steam Web API key/);
-  assert.match(links[0].title, /posts\.tf/);
-});
-
-test("buildStatsLinks builds the plain quality/name/Tradable/Craftable path for both sites", () => {
-  const links = buildStatsLinks(baseShape());
+test("stats links: builds the plain quality/name/Tradable/Craftable path for both sites", () => {
+  const links = statsLinksOf(baseShape());
   assert.equal(links[0].href, "https://next.backpack.tf/stats/Unique/Rocket%20Launcher/Tradable/Craftable");
   assert.equal(links[1].href, "https://backpack.tf/stats/Unique/Rocket%20Launcher/Tradable/Craftable");
 });
 
-test("buildStatsLinks appends the effect id path segment for an Unusual", () => {
+test("stats links: appends the effect id path segment for an Unusual", () => {
   const shape = baseShape({
     qualityName: "Unusual",
     baseName: "Team Captain",
-    encodedStatsName: encodeURIComponent("Team Captain"),
     unusualEffectName: "Fountain of Delight",
     effectId: 22,
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   assert.equal(links[0].href, "https://next.backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable/22");
   assert.equal(links[1].href, "https://backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable/22");
 });
 
-test("buildStatsLinks uses the tier-prefixed generic Kit name (classic) vs generic Kit + params (next)", () => {
+test("stats links: uses the tier-prefixed generic Kit name (classic) vs generic Kit + params (next)", () => {
   const shape = baseShape({
     isKillstreakKit: true,
     killstreakKitTargetName: "Rocket Launcher",
     killstreakKitTier: 3,
     killstreakKitTierWord: "Professional ",
     kitTargetDefindex: 205,
-    craftPathSegment: "Non-Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   assert.equal(links[1].href, "https://backpack.tf/stats/Unique/Professional%20Killstreak%20Kit/Tradable/Non-Craftable/3-205");
   const nextUrl = new URL(links[0].href);
   assert.equal(nextUrl.origin + nextUrl.pathname, "https://next.backpack.tf/stats");
@@ -179,28 +180,27 @@ test("buildStatsLinks uses the tier-prefixed generic Kit name (classic) vs gener
   assert.equal(nextUrl.searchParams.get("priceindex"), "3-205");
 });
 
-test("buildStatsLinks uses the generic Fabricator name and fabricatorPriceindex for both sites", () => {
+test("stats links: uses the generic Fabricator name and the tier's priceindex prefix plus the target's defindex for both sites", () => {
   const shape = baseShape({
     isFabricatorKit: true,
     fabricatorKitTargetName: "Shotgun",
-    fabricatorPriceindex: "6526-6-199",
-    craftPathSegment: "Craftable",
+    fabricatorKitTier: 3,
+    fabricatorTargetDefindex: 199,
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   const expected = "Unique/Fabricator/Tradable/Craftable/6526-6-199";
   assert.equal(links[0].href, `https://next.backpack.tf/stats/${expected}`);
   assert.equal(links[1].href, `https://backpack.tf/stats/${expected}`);
 });
 
-test("buildStatsLinks uses the plain Strangifier name and targetToolDefindex path suffix for both sites", () => {
+test("stats links: uses the plain Strangifier name and targetToolDefindex path suffix for both sites", () => {
   const shape = baseShape({
     isTargetTool: true,
     targetToolTargetName: "Righteous Bison",
     targetToolBaseItemName: "Strangifier",
     targetToolDefindex: 1103,
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   const expected = "Unique/Strangifier/Tradable/Craftable/1103";
   assert.equal(links[0].href, `https://next.backpack.tf/stats/${expected}`);
   assert.equal(links[1].href, `https://backpack.tf/stats/${expected}`);
@@ -209,29 +209,27 @@ test("buildStatsLinks uses the plain Strangifier name and targetToolDefindex pat
 // REGRESSION for a live bug report: a Strangifier Chemistry Set's own
 // canonical backpack.tf item name is "Chemistry Set", not the literal word
 // "Strangifier" - see toolVariants.js's own targetToolBaseItemName note.
-test("buildStatsLinks uses 'Chemistry Set' (not 'Strangifier') for a Strangifier Chemistry Set", () => {
+test("stats links: uses 'Chemistry Set' (not 'Strangifier') for a Strangifier Chemistry Set", () => {
   const shape = baseShape({
     isTargetTool: true,
     targetToolTargetName: "Professor Speks",
     targetToolBaseItemName: "Chemistry Set",
     targetToolDefindex: 20003,
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   const expected = "Unique/Chemistry%20Set/Tradable/Craftable/20003";
   assert.equal(links[0].href, `https://next.backpack.tf/stats/${expected}`);
   assert.equal(links[1].href, `https://backpack.tf/stats/${expected}`);
 });
 
-test("buildStatsLinks builds the '{skin} | War Paint ({wear})' classic name and item=War Paint next params for a standalone War Paint tool", () => {
+test("stats links: builds the '{skin} | War Paint ({wear})' classic name and item=War Paint next params for a standalone War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
     warPaintToolSkinName: "Dragon Slayer",
     warPaintToolWearName: "Factory New",
     warPaintToolQuality: "Decorated Weapon",
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   assert.equal(
     links[1].href,
     "https://backpack.tf/stats/Decorated%20Weapon/Dragon%20Slayer%20%7C%20War%20Paint%20(Factory%20New)/Tradable/Craftable"
@@ -243,16 +241,15 @@ test("buildStatsLinks builds the '{skin} | War Paint ({wear})' classic name and 
   assert.equal(nextUrl.searchParams.get("texture"), "Dragon Slayer");
 });
 
-test("buildStatsLinks builds the '{skin} | {weapon} ({wear})' classic name and item={weapon} next params for a Decorated Weapon", () => {
+test("stats links: builds the '{skin} | {weapon} ({wear})' classic name and item={weapon} next params for a Decorated Weapon", () => {
   const shape = baseShape({
     isDecoratedWeapon: true,
     qualityName: "Strange",
     skinName: "Necromanced",
     weaponName: "Black Box",
     wearName: "Battle Scarred",
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   assert.equal(links[1].href, "https://backpack.tf/stats/Strange/Necromanced%20%7C%20Black%20Box%20(Battle%20Scarred)/Tradable/Craftable");
   const nextUrl = new URL(links[0].href);
   assert.equal(nextUrl.searchParams.get("item"), "Black Box");
@@ -270,16 +267,15 @@ test("buildStatsLinks builds the '{skin} | {weapon} ({wear})' classic name and i
 // quality Decorated Weapon's next.backpack.tf stats link fell into the
 // numeric "Decorated Weapon" (15) default instead of using the literal
 // "Unusual" quality text.
-test("buildStatsLinks uses the literal 'Unusual' quality text (not the numeric 15 id) for an Unusual-quality Decorated Weapon", () => {
+test("stats links: uses the literal 'Unusual' quality text (not the numeric 15 id) for an Unusual-quality Decorated Weapon", () => {
   const shape = baseShape({
     isDecoratedWeapon: true,
     qualityName: "Unusual",
     skinName: "Candy Coated",
     weaponName: "Tomislav",
     wearName: "Factory New",
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   assert.equal(links[1].href, "https://backpack.tf/stats/Unusual/Candy%20Coated%20%7C%20Tomislav%20(Factory%20New)/Tradable/Craftable");
   const nextUrl = new URL(links[0].href);
   assert.equal(nextUrl.searchParams.get("item"), "Tomislav");
@@ -287,7 +283,7 @@ test("buildStatsLinks uses the literal 'Unusual' quality text (not the numeric 1
   assert.equal(nextUrl.searchParams.get("texture"), "Candy Coated");
 });
 
-test("buildStatsLinks uses the numeric Decorated Weapon quality id (not 'Strange') for a non-Strange skin, and includes killstreakTier when present", () => {
+test("stats links: uses the numeric Decorated Weapon quality id (not 'Strange') for a non-Strange skin, and includes killstreakTier when present", () => {
   const shape = baseShape({
     isDecoratedWeapon: true,
     qualityName: "Decorated Weapon",
@@ -295,20 +291,19 @@ test("buildStatsLinks uses the numeric Decorated Weapon quality id (not 'Strange
     weaponName: "Grenade Launcher",
     wearName: "Factory New",
     ksTier: 2,
-    craftPathSegment: "Craftable",
   });
-  const links = buildStatsLinks(shape);
+  const links = statsLinksOf(shape);
   const nextUrl = new URL(links[0].href);
   assert.equal(nextUrl.searchParams.get("quality"), "15");
   assert.equal(nextUrl.searchParams.get("killstreakTier"), "2");
 });
 
-// --- buildClassifiedsHref (classic backpack.tf) ---
+// --- classifieds searches (scrap.tf reader + link catalogue) ---
 
 test("buildClassifiedsHref builds the literal texture_name/wear params for a standalone War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
-    warPaintToolQualityId: 15,
+    qualityName: "Decorated Weapon",
     warPaintToolSkinName: "Dragon Slayer",
     warPaintToolWearName: "Factory New",
   });
@@ -329,9 +324,10 @@ test("buildClassifiedsHref builds the literal texture_name/wear params for a sta
 test("buildClassifiedsHref filters by particle for a War Paint tool with an Unusual effect", () => {
   const shape = baseShape({
     isWarPaintTool: true,
-    warPaintToolQualityId: 5,
+    qualityName: "Unusual",
     warPaintToolSkinName: "Beachy Boy",
     warPaintToolWearName: "Minimal Wear",
+    unusualEffectName: "Cool",
     effectId: 703,
   });
   const url = new URL(buildClassifiedsHref(shape));
@@ -341,7 +337,7 @@ test("buildClassifiedsHref filters by particle for a War Paint tool with an Unus
 test("buildClassifiedsHref omits particle entirely for a War Paint tool with no Unusual effect", () => {
   const shape = baseShape({
     isWarPaintTool: true,
-    warPaintToolQualityId: 15,
+    qualityName: "Decorated Weapon",
     warPaintToolSkinName: "Dragon Slayer",
     warPaintToolWearName: "Factory New",
   });
@@ -385,7 +381,7 @@ test("classic/next/marketplace links self-match a Paint Can's own name against P
   const next = new URL(buildNextClassifiedsHref(shape));
   assert.equal(next.searchParams.get("paint"), "5038");
 
-  const market = new URL(buildMarketplaceHref(shape));
+  const market = new URL(marketplaceHrefOf(shape));
   assert.equal(market.searchParams.get("spaint[]"), String(parseInt("7e7e7e", 16)));
 });
 
@@ -421,7 +417,9 @@ test("buildClassifiedsHref searches by target weapon name with item_type=target,
   assert.equal(url.searchParams.get("killstreak_tier"), "3");
 });
 
-test("buildClassifiedsHref searches by target weapon name with item_type=target, and forces a Fabricator's Kit non-craftable even when the hovered Fabricator itself is craftable", () => {
+// A Fabricator keeps its own craftability (confirmed live 2026-12-14:
+// craftable=1 lists the Fabricators).
+test("buildClassifiedsHref searches by target weapon name with item_type=target, and keeps a craftable Fabricator craftable", () => {
   const shape = baseShape({
     isFabricatorKit: true,
     fabricatorKitTargetName: "Shotgun",
@@ -431,7 +429,7 @@ test("buildClassifiedsHref searches by target weapon name with item_type=target,
   const url = new URL(buildClassifiedsHref(shape));
   assert.equal(url.searchParams.get("item"), "Shotgun");
   assert.equal(url.searchParams.get("item_type"), "target");
-  assert.equal(url.searchParams.get("craftable"), "-1");
+  assert.equal(url.searchParams.get("craftable"), "1");
   assert.equal(url.searchParams.get("killstreak_tier"), "3");
 });
 
@@ -441,7 +439,7 @@ test("buildClassifiedsHref adds texture/wear/texture_name/wear_tier params for a
     weaponName: "Black Box",
     skinName: "Necromanced",
     textureId: 123,
-    wearTierId: 5,
+    wearName: "Battle Scarred",
     qualityName: "Strange",
     ksTier: 2,
   });
@@ -455,7 +453,7 @@ test("buildClassifiedsHref adds texture/wear/texture_name/wear_tier params for a
 });
 
 test("buildClassifiedsHref adds sheen/killstreaker/spell params by name/id when present", () => {
-  const shape = baseShape({ sheenId: 6, killstreakerId: 2007, spellName: "Exorcism" });
+  const shape = baseShape({ sheenName: "Villainous Violet", killstreakerName: "Incinerator", spellName: "Exorcism" });
   const url = new URL(buildClassifiedsHref(shape));
   assert.equal(url.searchParams.get("sheen"), "6");
   assert.equal(url.searchParams.get("killstreaker"), "2007");
@@ -464,19 +462,19 @@ test("buildClassifiedsHref adds sheen/killstreaker/spell params by name/id when 
 });
 
 test("buildClassifiedsHref sends the decimal-RGB paint id, but skips it entirely for an Unusual", () => {
-  const paintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" } });
+  const paintedShape = baseShape({ paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" } });
   assert.equal(new URL(buildClassifiedsHref(paintedShape)).searchParams.get("paint"), "1315860");
 
-  const unusualPaintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
+  const unusualPaintedShape = baseShape({ qualityName: "Unusual", paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
   assert.equal(new URL(buildClassifiedsHref(unusualPaintedShape)).searchParams.get("paint"), null);
 });
 
 test("buildClassifiedsHref adds a particle param for an Unusual effect", () => {
-  const shape = baseShape({ unusualEffectName: "Fountain of Delight", effectId: 22 });
+  const shape = baseShape({ qualityName: "Unusual", unusualEffectName: "Fountain of Delight", effectId: 22 });
   assert.equal(new URL(buildClassifiedsHref(shape)).searchParams.get("particle"), "22");
 });
 
-// --- buildNextClassifiedsHref (next.backpack.tf) ---
+// --- next.backpack.tf classifieds ---
 
 test("buildNextClassifiedsHref uses the generic itemName=Kit + targetItem scheme, with no tradable/craftable/australium params", () => {
   const shape = baseShape({ isKillstreakKit: true, killstreakKitTargetName: "Rocket Launcher", killstreakKitTier: 3 });
@@ -500,7 +498,8 @@ test("buildNextClassifiedsHref uses itemName=Fabricator + targetItem for a Fabri
 test("buildNextClassifiedsHref uses numeric texture/wearTier ids for a standalone War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
-    warPaintToolQualityId: 15,
+    qualityName: "Decorated Weapon",
+    warPaintToolSkinName: "Dragon Slayer",
     warPaintToolTextureId: 265,
     warPaintToolWearName: "Factory New",
   });
@@ -517,9 +516,11 @@ test("buildNextClassifiedsHref uses numeric texture/wearTier ids for a standalon
 test("buildNextClassifiedsHref filters by particle for a War Paint tool with an Unusual effect", () => {
   const shape = baseShape({
     isWarPaintTool: true,
-    warPaintToolQualityId: 5,
+    qualityName: "Unusual",
+    warPaintToolSkinName: "Beachy Boy",
     warPaintToolTextureId: 265,
     warPaintToolWearName: "Minimal Wear",
+    unusualEffectName: "Cool",
     effectId: 703,
   });
   const url = new URL(buildNextClassifiedsHref(shape));
@@ -532,7 +533,7 @@ test("buildNextClassifiedsHref uses the resolved weapon name and sends festivize
     weaponName: "Soda Popper",
     isFestivized: true,
     textureId: 99,
-    wearTierId: 2,
+    wearName: "Minimal Wear",
   });
   const url = new URL(buildNextClassifiedsHref(shape));
   assert.equal(url.searchParams.get("itemName"), "Soda Popper");
@@ -595,9 +596,9 @@ test("buildNextClassifiedsHref splits a Strongbox's 'Series #n' suffix into crat
 // - it has no confirmed crateSeries-equivalent param, so losing the
 // specific series number from its own search text would have made it
 // WORSE, not fixed anything.
-test("buildMarketplaceHref keeps the FULL 'Series #n' name intact for a numbered Crate (no confirmed crateSeries-equivalent there)", () => {
+test("marketplace.tf (item card) keeps the FULL 'Series #n' name intact for a numbered Crate (no confirmed crateSeries-equivalent there)", () => {
   const shape = baseShape({ baseName: "Mann Co. Supply Crate Series #26" });
-  const marketUrl = new URL(buildMarketplaceHref(shape));
+  const marketUrl = new URL(marketplaceHrefOf(shape));
   assert.equal(marketUrl.searchParams.get("sterm"), "Mann Co. Supply Crate Series #26");
 });
 
@@ -632,10 +633,12 @@ test("buildNextClassifiedsHref omits crateSeries entirely for a plain item with 
 
 test("buildNextClassifiedsHref includes particle/sheen/killstreaker/spell params (non-Kit branch) when the shape has them", () => {
   const shape = baseShape({
+    qualityName: "Unusual",
+    unusualEffectName: "Burning Flames",
     effectId: 13,
-    sheenId: 7,
-    killstreakerId: 2005,
-    spellId: "paint-0",
+    sheenName: "Hot Rod",
+    killstreakerName: "Flames",
+    spellName: "Die Job",
   });
   const url = new URL(buildNextClassifiedsHref(shape));
   assert.equal(url.searchParams.get("particle"), "13");
@@ -645,10 +648,10 @@ test("buildNextClassifiedsHref includes particle/sheen/killstreaker/spell params
 });
 
 test("buildNextClassifiedsHref skips the paint param for an Unusual but includes it otherwise", () => {
-  const paintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" } });
+  const paintedShape = baseShape({ paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" } });
   assert.equal(new URL(buildNextClassifiedsHref(paintedShape)).searchParams.get("paint"), "5040");
 
-  const unusualPaintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
+  const unusualPaintedShape = baseShape({ qualityName: "Unusual", paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
   assert.equal(new URL(buildNextClassifiedsHref(unusualPaintedShape)).searchParams.get("paint"), null);
 });
 
@@ -737,49 +740,112 @@ test("buildSteamMarketName falls back to the generic baseName shape if a Decorat
   assert.equal(buildSteamMarketName(shape), "Strange Sniper Rifle");
 });
 
-// --- buildSteamMarketHref ---
+test("buildSteamMarketName gives a Strange-tracking Unusual skin Steam's 'Strange Unusual' prefix", () => {
+  const shape = baseShape({
+    isDecoratedWeapon: true,
+    qualityName: "Unusual",
+    skinQualityName: "Strange",
+    ksPrefix: "Professional Killstreak ",
+    skinName: "Star Crossed",
+    weaponName: "Iron Bomber",
+    wearName: "Factory New",
+  });
+  assert.equal(buildSteamMarketName(shape), "Strange Unusual Professional Killstreak Star Crossed Iron Bomber (Factory New)");
+  assert.equal(buildSteamMarketName({ ...shape, skinQualityName: null }), "Unusual Professional Killstreak Star Crossed Iron Bomber (Factory New)");
+});
 
-test("buildSteamMarketHref filters by the Unusual effect name alone, not killstreaker/sheen/paint", () => {
-  const shape = baseShape({ unusualEffectName: "Fountain of Delight", killstreakerName: "Incinerator", sheenName: "Villainous Violet" });
-  const url = new URL(buildSteamMarketHref(shape, "Unusual Team Captain"));
+// pricedb.io lists them the same way: "Strange Autumn Mk.II War Paint (Factory New)".
+test("buildSteamMarketName names a War Paint without 'Unusual', 'Strange' only for a Strange-tracking one", () => {
+  const warPaint = (overrides) => baseShape({ isWarPaintTool: true, warPaintToolSkinName: "Autumn Mk.II", warPaintToolWearName: "Factory New", ...overrides });
+  assert.equal(buildSteamMarketName(warPaint({ qualityName: "Decorated Weapon" })), "Autumn Mk.II War Paint (Factory New)");
+  assert.equal(buildSteamMarketName(warPaint({ qualityName: "Strange" })), "Strange Autumn Mk.II War Paint (Factory New)");
+  assert.equal(buildSteamMarketName(warPaint({ qualityName: "Unusual", hasStrangeTracking: true })), "Strange Autumn Mk.II War Paint (Factory New)");
+  assert.equal(buildSteamMarketName(warPaint({ qualityName: "Unusual" })), "Autumn Mk.II War Paint (Factory New)");
+});
+
+// --- gladiator.tf / pricedb.io (itemIdentityFromShape + the link catalogue) ----
+
+test("the item card's community name: effect first, 'Strange' kept, for hats, skins and War Paints (pricedb.io's own names)", () => {
+  const communityName = (shape) => searchNameFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.PRICEDB);
+  assert.equal(communityName(baseShape({ qualityName: "Unusual", baseName: "Team Captain", unusualEffectName: "Burning Flames" })), "Burning Flames Team Captain");
+  assert.equal(
+    communityName(
+      baseShape({ isDecoratedWeapon: true, qualityName: "Unusual", skinQualityName: "Strange", unusualEffectName: "Isotope", skinName: "Alpine", weaponName: "Rocket Launcher", wearName: "Factory New" })
+    ),
+    "Strange Isotope Alpine Rocket Launcher (Factory New)"
+  );
+  assert.equal(
+    communityName(baseShape({ isWarPaintTool: true, qualityName: "Unusual", hasStrangeTracking: true, unusualEffectName: "Isotope", warPaintToolSkinName: "Alien Tech", warPaintToolWearName: "Field-Tested" })),
+    "Strange Isotope Alien Tech War Paint (Field-Tested)"
+  );
+  assert.equal(communityName(baseShape({ qualityName: "Strange", baseName: "Voodoo Juju", isUncraft: true })), "Non-Craftable Strange Voodoo Juju");
+});
+
+// --- Steam Market (itemIdentityFromShape + the link catalogue) ---------------
+
+test("buildSteamMarketHref lists an Unusual under its market name, narrowed by effect, killstreaker and sheen; the setting drops the last two", () => {
+  const shape = baseShape({ qualityName: "Unusual", baseName: "Team Captain", unusualEffectName: "Fountain of Delight", killstreakerName: "Incinerator", sheenName: "Villainous Violet" });
+  const url = new URL(buildSteamMarketHref(shape));
   assert.equal(url.origin + url.pathname, "https://steamcommunity.com/market/listings/440/Unusual%20Team%20Captain");
-  assert.equal(url.searchParams.get("q"), "Fountain of Delight");
+  assert.equal(url.searchParams.get("q"), "Fountain of Delight,Incinerator,Villainous Violet");
+  assert.equal(new URL(buildSteamMarketHref(shape, { sheenKillstreakerFilter: false })).searchParams.get("q"), "Fountain of Delight");
 });
 
 test("buildSteamMarketHref combines killstreaker+sheen as one comma-separated q param", () => {
-  const shape = baseShape({ killstreakerName: "Fire Horns", sheenName: "Hot Rod" });
-  const url = new URL(buildSteamMarketHref(shape, "Professional Killstreak Rocket Launcher"));
+  const shape = baseShape({ ksPrefix: "Professional Killstreak ", ksTier: 3, killstreakerName: "Fire Horns", sheenName: "Hot Rod" });
+  const url = new URL(buildSteamMarketHref(shape));
+  assert.equal(url.pathname, "/market/listings/440/Professional%20Killstreak%20Rocket%20Launcher");
   assert.equal(url.searchParams.get("q"), "Fire Horns,Hot Rod");
 });
 
-test("buildSteamMarketHref filters by paint name alone for a plain painted hat", () => {
-  const shape = baseShape({ paintName: "Australium Gold" });
-  const url = new URL(buildSteamMarketHref(shape, "Strange Lazer Gazers"));
-  assert.equal(url.searchParams.get("q"), "Australium Gold");
+// The paint used to be a q= term here (it works on Steam), but nobody shops
+// the Steam Market by paint (the user's call), so no source site sends it.
+test("buildSteamMarketHref never filters by paint", () => {
+  const shape = baseShape({ qualityName: "Strange", baseName: "Lazer Gazers", paintName: "Australium Gold" });
+  assert.equal(buildSteamMarketHref(shape), "https://steamcommunity.com/market/listings/440/Strange%20Lazer%20Gazers");
 });
 
 test("buildSteamMarketHref appends the literal 'Not Usable in Crafting' term for an uncraftable item", () => {
-  const shape = baseShape({ isUncraft: true });
-  const url = new URL(buildSteamMarketHref(shape, "Strange Voodoo Juju"));
+  const shape = baseShape({ qualityName: "Strange", baseName: "Voodoo Juju", isUncraft: true });
+  const url = new URL(buildSteamMarketHref(shape));
   assert.equal(url.searchParams.get("q"), "Not Usable in Crafting");
 });
 
 test("buildSteamMarketHref omits the query string entirely when there are no filter terms", () => {
-  const href = buildSteamMarketHref(baseShape(), "Rocket Launcher");
-  assert.equal(href, "https://steamcommunity.com/market/listings/440/Rocket%20Launcher");
-  assert.ok(!href.includes("?"));
+  assert.equal(buildSteamMarketHref(baseShape()), "https://steamcommunity.com/market/listings/440/Rocket%20Launcher");
 });
 
-// --- buildMarketplaceHref ---
+// The tooltip can drop an item's "The" ("Quackenbirdt" for "The
+// Quäckenbirdt", confirmed live), so only the schema-corrected name settles it.
+test("itemIdentityFromShape: a bare name takes 'The' when the schema-corrected name has it", () => {
+  const identity = itemIdentityFromShape(baseShape({ baseName: "The Team Captain" }));
+  assert.equal(identity.takesThe, true);
+  assert.equal(buildSteamMarketHref(baseShape({ baseName: "The Team Captain" })), "https://steamcommunity.com/market/listings/440/The%20Team%20Captain");
+});
 
-test("buildMarketplaceHref falls back to the '{skin} War Paint' sterm and omits squality[] for the default Decorated Weapon quality on a War Paint tool", () => {
+test("itemIdentityFromShape: without the schema a bare name's 'The' is unknown, so Steam Market needs the key", () => {
+  const shape = baseShape({ baseName: "Team Captain", nameCheckedBySchema: false });
+  assert.equal(itemIdentityFromShape(shape).takesThe, null);
+  assert.equal(needsKeyFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.STEAM_MARKET), true);
+  assert.equal(buildSteamMarketHref(shape), null);
+});
+
+test("itemIdentityFromShape: a name with a word in front never takes 'The', schema or not", () => {
+  const shape = baseShape({ qualityName: "Strange", baseName: "Team Captain", nameCheckedBySchema: false });
+  assert.equal(itemIdentityFromShape(shape).takesThe, false);
+  assert.equal(buildSteamMarketHref(shape), "https://steamcommunity.com/market/listings/440/Strange%20Team%20Captain");
+});
+
+// --- marketplace.tf (itemIdentityFromShape + the link catalogue) ---
+
+test("marketplace.tf (item card) falls back to the '{skin} War Paint' sterm and omits squality[] for the default Decorated Weapon quality on a War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
     qualityName: "Decorated Weapon",
     warPaintToolWearName: "Factory New",
     warPaintToolSkinName: "Forest Fire Mk.II",
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.origin + url.pathname, "https://marketplace.tf/browse/tf2");
   assert.equal(url.searchParams.get("squality[]"), null);
   assert.equal(url.searchParams.get("sstrange"), "0");
@@ -789,7 +855,7 @@ test("buildMarketplaceHref falls back to the '{skin} War Paint' sterm and omits 
   assert.equal(url.searchParams.get("sterm"), "Forest Fire Mk.II War Paint");
 });
 
-test("buildMarketplaceHref sends squality[]/seffect[] for a non-default-quality (Unusual) War Paint tool", () => {
+test("marketplace.tf (item card) sends squality[]/seffect[] for a non-default-quality (Unusual) War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
     qualityName: "Unusual",
@@ -797,7 +863,7 @@ test("buildMarketplaceHref sends squality[]/seffect[] for a non-default-quality 
     warPaintToolSkinName: "Die'n Dasher",
     effectId: 703,
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), "5");
   assert.equal(url.searchParams.get("seffect[]"), "703");
   assert.equal(url.searchParams.get("sterm"), "Die'n Dasher War Paint");
@@ -808,7 +874,7 @@ test("buildMarketplaceHref sends squality[]/seffect[] for a non-default-quality 
 // ALSO genuinely Strange-tracking - hasStrangeTracking (captured before that
 // promotion, see detectSkin's own note) keeps this signal correct even though
 // squality[] now correctly shows Unusual, not Strange.
-test("buildMarketplaceHref keeps sstrange=1 for a War Paint tool whose quality was promoted to Unusual but is ALSO Strange-tracking", () => {
+test("marketplace.tf (item card) keeps sstrange=1 for a War Paint tool whose quality was promoted to Unusual but is ALSO Strange-tracking", () => {
   const shape = baseShape({
     isWarPaintTool: true,
     qualityName: "Unusual",
@@ -817,13 +883,13 @@ test("buildMarketplaceHref keeps sstrange=1 for a War Paint tool whose quality w
     warPaintToolSkinName: "Beachy Boy",
     effectId: 703,
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), "5");
   assert.equal(url.searchParams.get("sstrange"), "1");
   assert.equal(url.searchParams.get("seffect[]"), "703");
 });
 
-test("buildMarketplaceHref uses the generic 'War Paint' sterm once spaintkit resolves, for a Strange War Paint tool", () => {
+test("marketplace.tf (item card) uses the generic 'War Paint' sterm once spaintkit resolves, for a Strange War Paint tool", () => {
   const shape = baseShape({
     isWarPaintTool: true,
     qualityName: "Strange",
@@ -832,24 +898,26 @@ test("buildMarketplaceHref uses the generic 'War Paint' sterm once spaintkit res
     warPaintToolSkinName: "Sideshow",
     warPaintToolTextureId: 440,
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), "11");
   assert.equal(url.searchParams.get("sstrange"), "1");
   assert.equal(url.searchParams.get("spaintkit"), "440");
   assert.equal(url.searchParams.get("sterm"), "War Paint");
 });
 
-test("buildMarketplaceHref omits squality[]/sstrange/spaintkit/etc for the default Decorated Weapon quality, and includes sks[]/swear/spaintkit for a Decorated Weapon", () => {
+test("marketplace.tf (item card) omits squality[]/sstrange/spaintkit/etc for the default Decorated Weapon quality, and includes sks[]/swear/spaintkit for a Decorated Weapon", () => {
   const shape = baseShape({
     isDecoratedWeapon: true,
     qualityName: "Decorated Weapon",
     ksTier: 2,
+    sheenName: "Team Shine",
     sheenId: 1,
+    wearName: "Factory New",
     wearTierId: 1,
     textureId: 303,
     weaponName: "Grenade Launcher",
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), null);
   assert.equal(url.searchParams.get("sstrange"), "0");
   assert.equal(url.searchParams.get("skillstreak"), "2");
@@ -861,21 +929,21 @@ test("buildMarketplaceHref omits squality[]/sstrange/spaintkit/etc for the defau
   assert.equal(url.searchParams.get("sterm"), "Grenade Launcher");
 });
 
-test("buildMarketplaceHref includes squality[] for a Decorated Weapon whose own quality isn't the generic 'Decorated Weapon' (e.g. Strange-tracking)", () => {
+test("marketplace.tf (item card) includes squality[] for a Decorated Weapon whose own quality isn't the generic 'Decorated Weapon' (e.g. Strange-tracking)", () => {
   const shape = baseShape({
     isDecoratedWeapon: true,
     qualityName: "Strange",
     hasStrangeTracking: true,
     weaponName: "Grenade Launcher",
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), "11");
   assert.equal(url.searchParams.get("sstrange"), "1");
 });
 
-test("buildMarketplaceHref uses the minimal Collector's param set with no sstrange/spaintkit/sfestivized", () => {
+test("marketplace.tf (item card) uses the minimal Collector's param set with no sstrange/spaintkit/sfestivized", () => {
   const shape = baseShape({ qualityName: "Collector's", baseName: "Detonator" });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("squality[]"), "14");
   assert.equal(url.searchParams.get("skillstreak"), "0");
   assert.equal(url.searchParams.get("sterm"), "Detonator");
@@ -884,14 +952,14 @@ test("buildMarketplaceHref uses the minimal Collector's param set with no sstran
   assert.equal(url.searchParams.get("sfestivized"), null);
 });
 
-test("buildMarketplaceHref splits a Taunt's 'Taunt: ' prefix into stype=Special Taunt, searching the bare taunt name", () => {
+test("marketplace.tf (item card) splits a Taunt's 'Taunt: ' prefix into stype=Special Taunt, searching the bare taunt name", () => {
   const shape = baseShape({ baseName: "Taunt: Unleashed Rage", qualityName: "Unusual", effectId: 3224 });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("stype"), "Special Taunt");
   assert.equal(url.searchParams.get("sterm"), "Unleashed Rage");
 });
 
-test("buildMarketplaceHref searches by the bare weapon name and grade_tier sbotkiller slug for a Botkiller weapon", () => {
+test("marketplace.tf (item card) searches by the bare weapon name and grade_tier sbotkiller slug for a Botkiller weapon", () => {
   const shape = baseShape({
     isBotkiller: true,
     botkillerWeaponName: "Wrench",
@@ -899,7 +967,7 @@ test("buildMarketplaceHref searches by the bare weapon name and grade_tier sbotk
     baseName: "Carbonado Botkiller Wrench Mk.I",
     qualityName: "Strange",
   });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("sterm"), "Wrench");
   assert.equal(url.searchParams.get("sbotkiller"), "Carbonado_I");
 });
@@ -910,40 +978,63 @@ test("buildMarketplaceHref searches by the bare weapon name and grade_tier sbotk
 // targetItem param) - the OPPOSITE of a Botkiller/Taunt just above, which
 // correctly search their own bare target name. marketplace.tf has no dedicated
 // target-item filter param, so it wants the FULL combined name.
-test("buildMarketplaceHref searches the FULL combined name (not the bare tool name) for a target-item tool", () => {
+test("marketplace.tf (item card) searches the FULL combined name (not the bare tool name) for a target-item tool", () => {
   const strangifier = baseShape({ isTargetTool: true, targetToolBaseItemName: "Strangifier", targetToolTargetName: "Ghastlierest Gibus" });
-  assert.equal(new URL(buildMarketplaceHref(strangifier)).searchParams.get("sterm"), "Ghastlierest Gibus Strangifier");
+  assert.equal(new URL(marketplaceHrefOf(strangifier)).searchParams.get("sterm"), "Ghastlierest Gibus Strangifier");
 
   const chemSet = baseShape({ isTargetTool: true, targetToolBaseItemName: "Chemistry Set", targetToolTargetName: "Professor Speks" });
-  assert.equal(new URL(buildMarketplaceHref(chemSet)).searchParams.get("sterm"), "Professor Speks Strangifier Chemistry Set");
+  assert.equal(new URL(marketplaceHrefOf(chemSet)).searchParams.get("sterm"), "Professor Speks Strangifier Chemistry Set");
 });
 
-test("buildMarketplaceHref sets stype=Killstreak Kit and searches by target weapon for a Kit", () => {
+test("marketplace.tf (item card) sets stype=Killstreak Kit and searches by target weapon for a Kit", () => {
   const shape = baseShape({ isKillstreakKit: true, killstreakKitTargetName: "Frontier Justice", killstreakKitTier: 2 });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("stype"), "Killstreak Kit");
   assert.equal(url.searchParams.get("skillstreak"), "2");
   assert.equal(url.searchParams.get("sterm"), "Frontier Justice");
 });
 
-test("buildMarketplaceHref sets stype=Fabricator for a Fabricator", () => {
+test("marketplace.tf (item card) sets stype=Fabricator for a Fabricator", () => {
   const shape = baseShape({ isFabricatorKit: true, fabricatorKitTargetName: "Shotgun", fabricatorKitTier: 3 });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("stype"), "Fabricator");
 });
 
-test("buildMarketplaceHref maps a Halloween Spell name to its marketplace.tf slug via sspell", () => {
+test("marketplace.tf (item card) maps a Halloween Spell name to its marketplace.tf slug via sspell", () => {
   const shape = baseShape({ spellName: "Exorcism", ksTier: 2 });
-  const url = new URL(buildMarketplaceHref(shape));
+  const url = new URL(marketplaceHrefOf(shape));
   assert.equal(url.searchParams.get("sspell"), "effect_exorcism");
 });
 
-test("buildMarketplaceHref skips the spaint[] param entirely for an Unusual but includes it otherwise", () => {
-  const paintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" } });
-  assert.equal(new URL(buildMarketplaceHref(paintedShape)).searchParams.get("spaint[]"), "1315860");
+test("marketplace.tf (item card) skips the spaint[] param entirely for an Unusual but includes it otherwise", () => {
+  const paintedShape = baseShape({ paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" } });
+  assert.equal(new URL(marketplaceHrefOf(paintedShape)).searchParams.get("spaint[]"), "1315860");
 
-  const unusualPaintedShape = baseShape({ paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
-  assert.equal(new URL(buildMarketplaceHref(unusualPaintedShape)).searchParams.get("spaint[]"), null);
+  const unusualPaintedShape = baseShape({ qualityName: "Unusual", paintName: "A Distinctive Lack of Hue", paintEntry: { id: 5040, color: "#141414" }, unusualEffectName: "Fountain of Delight" });
+  assert.equal(new URL(marketplaceHrefOf(unusualPaintedShape)).searchParams.get("spaint[]"), null);
+});
+
+test("marketplace.tf (item card): an Unusual's Strange tracking is unknown on scrap.tf, so sstrange is left out; a Strange item sends 1, a plain one 0", () => {
+  const unusual = new URL(marketplaceHrefOf(baseShape({ qualityName: "Unusual", baseName: "Team Captain", unusualEffectName: "Burning Flames", effectId: 13 }))).searchParams;
+  assert.equal(unusual.has("sstrange"), false);
+  assert.equal(new URL(marketplaceHrefOf(baseShape({ qualityName: "Strange" }))).searchParams.get("sstrange"), "1");
+  assert.equal(new URL(marketplaceHrefOf(baseShape())).searchParams.get("sstrange"), "0");
+});
+
+test("marketplace.tf (item card): a Kit sends no scraftable (it used to send 0, hiding every craftable Kit)", () => {
+  const shape = baseShape({ isKillstreakKit: true, baseName: "Shotgun Kit", killstreakKitTargetName: "Shotgun", killstreakKitTier: 3, killstreakKitTierWord: "Professional " });
+  assert.equal(new URL(marketplaceHrefOf(shape)).searchParams.has("scraftable"), false);
+});
+
+test("marketplace.tf (item card): a skinned weapon with no effect sends 'none' (-2)", () => {
+  const shape = baseShape({ isDecoratedWeapon: true, qualityName: "Decorated Weapon", skinName: "Night Owl", weaponName: "Shotgun", wearName: "Factory New", wearTierId: 1, textureId: 14 });
+  assert.equal(new URL(marketplaceHrefOf(shape)).searchParams.get("seffect[]"), "-2");
+});
+
+test("marketplace.tf (item card): an Unusual whose effect isn't known searches every effect, marked effect-unknown", () => {
+  const links = linksFor(itemIdentityFromShape(baseShape({ qualityName: "Unusual", baseName: "Team Captain" })));
+  assert.equal(new URL(hrefFor(links, DESTINATIONS.MARKETPLACE)).searchParams.has("seffect[]"), false);
+  assert.equal(effectUnknownFor(links, DESTINATIONS.MARKETPLACE), true);
 });
 
 // --- buildGladiatorHref -----------------------------------------------------
@@ -955,43 +1046,61 @@ test("buildGladiatorHref sends the given search name verbatim as the plain 'item
   assert.equal(url.searchParams.get("item"), "Strange Professional Killstreak Australium Rocket Launcher");
 });
 
-// --- buildStnTradingHref -----------------------------------------------------
+// --- stntrading.eu (itemIdentityFromShape + the link catalogue) --------------
 
 // Confirmed live: https://stntrading.eu/item/tf2/Strange+War+Pig for a plain
 // Strange War Pig - spaces joined with a literal "+", not percent-encoded.
 test("buildStnTradingHref joins words with a literal '+', matching the confirmed-live URL shape", () => {
-  const shape = baseShape({ qualityName: "Strange" });
-  assert.equal(buildStnTradingHref(shape, "Strange War Pig"), "https://stntrading.eu/item/tf2/Strange+War+Pig");
+  const shape = baseShape({ qualityName: "Strange", baseName: "War Pig" });
+  assert.equal(buildStnTradingHref(shape), "https://stntrading.eu/item/tf2/Strange+War+Pig");
 });
 
 // encodeURIComponent leaves an apostrophe unescaped (it's in its own
 // "unreserved" set, per spec) - confirming that's carried through rather
 // than double-encoded or stripped.
 test("buildStnTradingHref leaves an apostrophe within a word intact", () => {
-  const shape = baseShape();
-  assert.equal(buildStnTradingHref(shape, "Collector's Detonator"), "https://stntrading.eu/item/tf2/Collector's+Detonator");
+  const shape = baseShape({ baseName: "Conniver's Kunai" });
+  assert.equal(buildStnTradingHref(shape), "https://stntrading.eu/item/tf2/Conniver's+Kunai");
 });
 
-// An Unusual keeps the literal "Unusual" word AND inserts the effect name
-// right after it - neither steamMarketName's own "Unusual {BaseName}" (no
-// effect, Steam's real market_hash_name) nor searchDisplayName's own
-// gladiator.tf-style "{Effect} {BaseName}" (no "Unusual" word) alone.
-// Confirmed live:
-// https://stntrading.eu/item/tf2/Unusual+Cuban+Smoke+Throttlehead
+// Confirmed live: https://stntrading.eu/item/tf2/Unusual+Cuban+Smoke+Throttlehead
 test("buildStnTradingHref inserts the Unusual effect name right after the literal 'Unusual' word", () => {
-  const shape = baseShape({ qualityName: "Unusual", unusualEffectName: "Cuban Smoke" });
-  assert.equal(
-    buildStnTradingHref(shape, "Unusual Throttlehead"),
-    "https://stntrading.eu/item/tf2/Unusual+Cuban+Smoke+Throttlehead"
-  );
+  const shape = baseShape({ qualityName: "Unusual", unusualEffectName: "Cuban Smoke", baseName: "Throttlehead" });
+  assert.equal(buildStnTradingHref(shape), "https://stntrading.eu/item/tf2/Unusual+Cuban+Smoke+Throttlehead");
 });
 
-test("buildStnTradingHref falls back to the plain steamMarketName when the Unusual effect couldn't be resolved (no Steam Web API key configured)", () => {
-  const shape = baseShape({ qualityName: "Unusual", unusualEffectName: null });
-  assert.equal(buildStnTradingHref(shape, "Unusual Throttlehead"), "https://stntrading.eu/item/tf2/Unusual+Throttlehead");
+test("buildStnTradingHref falls back to plain 'Unusual {item}' when the Unusual effect couldn't be resolved (no Steam Web API key configured)", () => {
+  const shape = baseShape({ qualityName: "Unusual", unusualEffectName: null, baseName: "Throttlehead" });
+  assert.equal(buildStnTradingHref(shape), "https://stntrading.eu/item/tf2/Unusual+Throttlehead");
 });
 
-// --- buildMannStoreHref ------------------------------------------------------
+// Same rule as every other source site: only a plain Unusual gets the effect
+// in its stntrading.eu name; a skinned weapon keeps its market name.
+test("buildStnTradingHref keeps an Unusual skinned weapon's market name, without the effect", () => {
+  const shape = baseShape({
+    qualityName: "Unusual",
+    unusualEffectName: "Isotope",
+    isDecoratedWeapon: true,
+    skinName: "Star Crossed",
+    weaponName: "Iron Bomber",
+    wearName: "Factory New",
+  });
+  assert.equal(buildStnTradingHref(shape), "https://stntrading.eu/item/tf2/Unusual+Star+Crossed+Iron+Bomber+(Factory+New)");
+});
+
+// --- mannco.store (itemIdentityFromShape + the link catalogue) -----------------
+// Each test checks that a shape field reaches the link; the full address
+// rules are tests/linkCatalogue.test.js's.
+
+test("buildMannStoreHref searches a War Paint tool by '{paint} War Paint', with quality only when Unusual or Strange", () => {
+  // detectSkin derives warPaintToolQuality from qualityName, so both agree.
+  const warPaint = (warPaintToolQuality) =>
+    baseShape({ isWarPaintTool: true, warPaintToolSkinName: "Neo Tokyo", warPaintToolWearName: "Field-Tested", warPaintToolQuality, qualityName: warPaintToolQuality });
+  const mannco = (query) => `https://mannco.store/tf2?${query}`;
+  assert.equal(buildMannStoreHref(warPaint("Decorated Weapon")), mannco("search=Neo+Tokyo+War+Paint"));
+  assert.equal(buildMannStoreHref(warPaint("Strange")), mannco("search=Neo+Tokyo+War+Paint&quality=Strange"));
+  assert.equal(buildMannStoreHref(warPaint("Unusual")), mannco("search=Neo+Tokyo+War+Paint&quality=Unusual"));
+});
 
 test("buildMannStoreHref sends the generic-item defaults (quality/festivized/killstreak/warpaints all set to their 'none' value) for a plain item", () => {
   const params = new URL(buildMannStoreHref(baseShape())).searchParams;
@@ -1063,20 +1172,40 @@ test("buildMannStoreHref returns Strange (not Unique) for a Strange-tracking Dec
   assert.equal(new URL(buildMannStoreHref(shape)).searchParams.get("quality"), "Strange");
 });
 
+// Unusual over Strange over Unique (#59): detectSkin promotes qualityName to
+// "Unusual" for a skin with an effect. Festivized is sent for a skin too
+// (confirmed live: a Strange Festivized Professional Killstreak Sand Cannon).
+test("buildMannStoreHref keeps an Unusual skinned weapon Unusual, with its effect, and sends Festivized", () => {
+  const shape = baseShape({
+    qualityName: "Unusual",
+    unusualEffectName: "Isotope",
+    isDecoratedWeapon: true,
+    skinHasUnusualEffect: true,
+    skinName: "Star Crossed",
+    weaponName: "Iron Bomber",
+    wearName: "Factory New",
+    isFestivized: true,
+  });
+  const params = new URL(buildMannStoreHref(shape)).searchParams;
+  assert.equal(params.get("search"), "Iron Bomber");
+  assert.equal(params.get("quality"), "Unusual");
+  assert.equal(params.get("effect"), "Isotope");
+  assert.equal(params.get("warpaints"), "Star Crossed");
+  assert.equal(params.get("festivized"), "Festivized");
+});
+
 test("buildMannStoreHref returns null for item types it hasn't been built for yet (standalone War Paint tool)", () => {
   assert.equal(buildMannStoreHref(baseShape({ isWarPaintTool: true })), null);
 });
 
-// A target-item tool is NOT in the "not built yet" null group above (same
-// as stntrading.eu's own link2Backpack.js). Bare-searches the full
-// reconstructed "{target} Strangifier" name (or "{target} Strangifier
-// {itemName}" for a Chemistry Set), same shape every other port of this fix
-// already uses.
-test("buildMannStoreHref bare-searches a target-item tool's own full reconstructed name", () => {
+// A target-item tool searches the full reconstructed "{target} Strangifier"
+// name (or "{target} Strangifier {itemName}" for a Chemistry Set), quality
+// Unique (confirmed live: search=Ghastlierest Gibus Strangifier&quality=Unique).
+test("buildMannStoreHref searches a target-item tool's own full reconstructed name, quality Unique", () => {
   const strangifier = baseShape({ isTargetTool: true, targetToolBaseItemName: "Strangifier", targetToolTargetName: "Ghastlierest Gibus" });
   const params = new URL(buildMannStoreHref(strangifier)).searchParams;
   assert.equal(params.get("search"), "Ghastlierest Gibus Strangifier");
-  assert.equal(params.has("quality"), false);
+  assert.equal(params.get("quality"), "Unique");
 
   const chemSet = baseShape({ isTargetTool: true, targetToolBaseItemName: "Chemistry Set", targetToolTargetName: "Professor Speks" });
   assert.equal(new URL(buildMannStoreHref(chemSet)).searchParams.get("search"), "Professor Speks Strangifier Chemistry Set");
@@ -1114,10 +1243,10 @@ test("buildMannStoreHref bare-searches a Kit Fabricator's own full reconstructed
   assert.equal(params.has("killstreaker"), false);
 });
 
-// --- buildPostsTfLink ---------------------------------------------------
+// --- posts.tf (the link catalogue) ------------------------------------------
 
-test("buildPostsTfLink searches by defindex/quality/craftable for a plain item", async () => {
-  const href = await buildPostsTfLink(baseShape());
+test("the posts.tf link searches by defindex/quality/craftable for a plain item", async () => {
+  const href = await postsTfHrefOf(baseShape());
   assert.deepEqual(decodePostsTfQuery(href), {
     u: [{ defindex: 205, quality: 6, craftable: true }],
     p: [],
@@ -1126,12 +1255,12 @@ test("buildPostsTfLink searches by defindex/quality/craftable for a plain item",
   });
 });
 
-test("buildPostsTfLink sends craftable: false for an uncraftable item", async () => {
-  const href = await buildPostsTfLink(baseShape({ isUncraft: true }));
+test("the posts.tf link sends craftable: false for an uncraftable item", async () => {
+  const href = await postsTfHrefOf(baseShape({ isUncraft: true }));
   assert.equal(decodePostsTfQuery(href).u[0].craftable, false);
 });
 
-test("buildPostsTfLink includes effect/killstreak/paint/spell when the shape has them", async () => {
+test("the posts.tf link includes effect/killstreak/paint/spell when the shape has them", async () => {
   const shape = baseShape({
     qualityName: "Strange",
     ksTier: 2,
@@ -1139,7 +1268,7 @@ test("buildPostsTfLink includes effect/killstreak/paint/spell when the shape has
     paintName: "Australium Gold",
     spellName: "Exorcism",
   });
-  const href = await buildPostsTfLink(shape);
+  const href = await postsTfHrefOf(shape);
   const item = decodePostsTfQuery(href).u[0];
   assert.equal(item.quality, 11);
   assert.equal(item.killstreak, 2);
@@ -1148,7 +1277,7 @@ test("buildPostsTfLink includes effect/killstreak/paint/spell when the shape has
   assert.deepEqual(item.spells, ["Exorcism"]);
 });
 
-test("buildPostsTfLink skips the paint field entirely for an Unusual, even when a paint name is also present", async () => {
+test("the posts.tf link skips the paint field entirely for an Unusual, even when a paint name is also present", async () => {
   const shape = baseShape({
     qualityName: "Unusual",
     baseName: "Rocket Launcher",
@@ -1156,19 +1285,19 @@ test("buildPostsTfLink skips the paint field entirely for an Unusual, even when 
     effectId: 71,
     paintName: "Australium Gold",
   });
-  const item = decodePostsTfQuery(await buildPostsTfLink(shape)).u[0];
+  const item = decodePostsTfQuery(await postsTfHrefOf(shape)).u[0];
   assert.equal(item.effect, 71);
   assert.equal(item.paint, undefined);
 });
 
-test("buildPostsTfLink resolves an Unusual Taunt's schema defindex via the full 'Taunt: ' name, matching scrap.tf's own baseName (which already keeps that prefix)", async () => {
+test("the posts.tf link resolves an Unusual Taunt's schema defindex via the full 'Taunt: ' name, matching scrap.tf's own baseName (which already keeps that prefix)", async () => {
   const shape = baseShape({
     qualityName: "Unusual",
     baseName: "Taunt: Conga",
     unusualEffectName: "Green Black Hole",
     effectId: 71,
   });
-  const item = decodePostsTfQuery(await buildPostsTfLink(shape)).u[0];
+  const item = decodePostsTfQuery(await postsTfHrefOf(shape)).u[0];
   assert.equal(item.defindex, 1118);
 });
 
@@ -1181,9 +1310,9 @@ test("buildPostsTfLink resolves an Unusual Taunt's schema defindex via the full 
 // stripped back out of baseName before the schema lookup, with its own
 // separate boolean field instead, or the lookup 404s against a schema entry
 // that was never there to begin with.
-test("buildPostsTfLink resolves the BARE weapon's schema defindex for an Australium item, with australium as its own boolean field", async () => {
+test("the posts.tf link resolves the BARE weapon's schema defindex for an Australium item, with australium as its own boolean field", async () => {
   const shape = baseShape({ qualityName: "Strange", baseName: "Australium Rocket Launcher" });
-  const item = decodePostsTfQuery(await buildPostsTfLink(shape)).u[0];
+  const item = decodePostsTfQuery(await postsTfHrefOf(shape)).u[0];
   assert.equal(item.defindex, 205);
   assert.equal(item.australium, true);
 });
@@ -1192,14 +1321,14 @@ test("buildPostsTfLink resolves the BARE weapon's schema defindex for an Austral
 // this used to strip "Australium " unconditionally, looking up a
 // nonexistent "Gold" schema entry (and setting australium: true) instead
 // of resolving the Paint can's own real defindex.
-test("buildPostsTfLink resolves the Paint can 'Australium Gold' by its own full name, not split into 'Australium' + 'Gold'", async () => {
+test("the posts.tf link resolves the Paint can 'Australium Gold' by its own full name, not split into 'Australium' + 'Gold'", async () => {
   const shape = baseShape({ qualityName: "Unique", baseName: "Australium Gold" });
-  const item = decodePostsTfQuery(await buildPostsTfLink(shape)).u[0];
+  const item = decodePostsTfQuery(await postsTfHrefOf(shape)).u[0];
   assert.equal(item.defindex, 143);
   assert.equal(item.australium, undefined);
 });
 
-test("buildPostsTfLink resolves a Botkiller weapon's own distinct schema defindex from its full name", async () => {
+test("the posts.tf link resolves a Botkiller weapon's own distinct schema defindex from its full name", async () => {
   const shape = baseShape({
     isBotkiller: true,
     botkillerWeaponName: "Wrench",
@@ -1207,20 +1336,27 @@ test("buildPostsTfLink resolves a Botkiller weapon's own distinct schema definde
     baseName: "Carbonado Botkiller Wrench Mk.I",
     qualityName: "Strange",
   });
-  const item = decodePostsTfQuery(await buildPostsTfLink(shape)).u[0];
+  const item = decodePostsTfQuery(await postsTfHrefOf(shape)).u[0];
   assert.equal(item.defindex, 60181);
 });
 
-test("buildPostsTfLink returns null for item types not built yet (Kit/Fabricator/target tool/standalone War Paint tool/Decorated Weapon)", async () => {
-  assert.equal(await buildPostsTfLink(baseShape({ isKillstreakKit: true })), null);
-  assert.equal(await buildPostsTfLink(baseShape({ isFabricatorKit: true })), null);
-  assert.equal(await buildPostsTfLink(baseShape({ isTargetTool: true })), null);
-  assert.equal(await buildPostsTfLink(baseShape({ isWarPaintTool: true })), null);
-  assert.equal(await buildPostsTfLink(baseShape({ isDecoratedWeapon: true })), null);
+test("the posts.tf link is null for the items posts.tf doesn't cover (Kit/Fabricator/Chemistry Set/standalone War Paint tool/Decorated Weapon)", async () => {
+  assert.equal(await postsTfHrefOf(baseShape({ isKillstreakKit: true })), null);
+  assert.equal(await postsTfHrefOf(baseShape({ isFabricatorKit: true })), null);
+  assert.equal(await postsTfHrefOf(baseShape({ isTargetTool: true, targetToolBaseItemName: "Chemistry Set", targetToolTargetName: "Professor Speks" })), null);
+  assert.equal(await postsTfHrefOf(baseShape({ isWarPaintTool: true })), null);
+  assert.equal(await postsTfHrefOf(baseShape({ isDecoratedWeapon: true, weaponName: "Rocket Launcher", skinName: "Woodland Warrior", wearName: "Factory New" })), null);
 });
 
-test("buildPostsTfLink returns null when the item's defindex can't be resolved at all", async () => {
-  assert.equal(await buildPostsTfLink(baseShape({ baseName: "Some Unknown Item" })), null);
+// The user's decision: a plain Strangifier is an "any Strangifier" search on
+// every site (scrap.tf used to leave every target tool out).
+test("the posts.tf link for a Strangifier is an 'any Strangifier' search", async () => {
+  const shape = baseShape({ isTargetTool: true, targetToolBaseItemName: "Strangifier", targetToolTargetName: "Rocket Launcher" });
+  assert.deepEqual(decodePostsTfQuery(await postsTfHrefOf(shape)).u[0], { defindex: 5661, quality: 6, craftable: true });
+});
+
+test("the posts.tf link returns null when the item's defindex can't be resolved at all", async () => {
+  assert.equal(await postsTfHrefOf(baseShape({ baseName: "Some Unknown Item" })), null);
 });
 
 // A Taunt Unusualifier (scrap.tf title "Unusualifier", target read off the
@@ -1228,24 +1364,39 @@ test("buildPostsTfLink returns null when the item's defindex can't be resolved a
 const UNUSUALIFIER_SHAPE = baseShape({
   qualityName: "Unusual",
   isUncraft: true,
-  craftPathSegment: "Non-Craftable",
   baseName: "Unusualifier",
-  encodedStatsName: "Unusualifier",
   isUnusualifier: true,
   unusualifierTargetName: "Taunt: The Bunnyhopper",
   unusualifierTargetDefindex: 30920,
 });
 
-test("a Taunt Unusualifier's next.backpack.tf stats link carries the target's defindex as priceindex; classic stays the plain path", () => {
-  const [next, classic] = buildStatsLinks(UNUSUALIFIER_SHAPE);
-  assert.equal(next.href, "https://next.backpack.tf/stats?item=Unusualifier&quality=Unusual&craftable=false&priceindex=30920");
-  assert.equal(classic.href, "https://backpack.tf/stats/Unusual/Unusualifier/Tradable/Non-Craftable");
+// scrap.tf reads the taunt off the tile icon through the item schema; without
+// it (no Steam key) the card used to treat the item as a plain Unusual named
+// "Unusualifier": an "effect unknown" mark on every button and a posts.tf link.
+test("REGRESSION: an Unusualifier whose taunt couldn't be read is still an Unusualifier, with no posts.tf link and no effect mark", () => {
+  const shape = baseShape({ qualityName: "Unusual", isUncraft: true, baseName: "Unusualifier", isUnusualifier: true, unusualifierTargetName: null, unusualifierTargetDefindex: null });
+  const identity = itemIdentityFromShape(shape);
+  assert.equal(identity.kind, "unusualifier");
+  assert.equal(identity.targetItem, null);
+  const links = linksFor(identity);
+  assert.equal(links[DESTINATIONS.POSTS_TF].state, "none");
+  for (const entry of Object.values(links)) assert.notEqual(entry.effectUnknown, true);
+  assert.equal(links[DESTINATIONS.STEAM_MARKET].state, "needsKey");
+  assert.equal(statsLinksOf(shape)[1].href, "https://backpack.tf/stats/Unusual/Unusualifier/Tradable/Non-Craftable");
 });
 
+test("a Taunt Unusualifier's stats links carry the target's defindex (next: as priceindex; classic: at the end, confirmed live 2026-12-14)", () => {
+  const [next, classic] = statsLinksOf(UNUSUALIFIER_SHAPE);
+  assert.equal(next.href, "https://next.backpack.tf/stats?item=Unusualifier&quality=Unusual&craftable=false&priceindex=30920");
+  assert.equal(classic.href, "https://backpack.tf/stats/Unusual/Unusualifier/Tradable/Non-Craftable/30920");
+});
+
+// Confirmed live: the same parameters, in any order.
 test("a Taunt Unusualifier's next.backpack.tf classifieds search is filtered by its target taunt", () => {
-  assert.equal(
-    buildNextClassifiedsHref(UNUSUALIFIER_SHAPE),
-    "https://next.backpack.tf/classifieds?itemName=Unusualifier&quality=5&tradable=1&craftable=0&australium=0&killstreakTier=0&festivized=0&particle=none&texture=none&spell=none&paint=none&targetItem=Taunt%3A+The+Bunnyhopper"
+  const sorted = (href) => [...new URL(href).searchParams].sort(([a], [b]) => a.localeCompare(b));
+  assert.deepEqual(
+    sorted(buildNextClassifiedsHref(UNUSUALIFIER_SHAPE)),
+    sorted("https://next.backpack.tf/classifieds?itemName=Unusualifier&quality=5&tradable=1&craftable=0&australium=0&killstreakTier=0&festivized=0&particle=none&texture=none&spell=none&paint=none&targetItem=Taunt%3A+The+Bunnyhopper")
   );
 });
 
@@ -1253,15 +1404,11 @@ test("a Taunt Unusualifier's Steam Market, stntrading.eu, mannco.store and marke
   const steamMarketName = buildSteamMarketName(UNUSUALIFIER_SHAPE);
   assert.equal(steamMarketName, "Unusual Taunt: The Bunnyhopper Unusualifier");
   assert.equal(
-    buildSteamMarketHref(UNUSUALIFIER_SHAPE, steamMarketName),
+    buildSteamMarketHref(UNUSUALIFIER_SHAPE),
     "https://steamcommunity.com/market/listings/440/Unusual%20Taunt%3A%20The%20Bunnyhopper%20Unusualifier"
   );
-  assert.equal(buildStnTradingHref(UNUSUALIFIER_SHAPE, steamMarketName), "https://stntrading.eu/item/tf2/Unusual+Taunt%3A+The+Bunnyhopper+Unusualifier");
-  const mannco = new URL(buildMannStoreHref(UNUSUALIFIER_SHAPE));
-  assert.equal(mannco.searchParams.get("search"), "Unusual Taunt: The Bunnyhopper Unusualifier");
-  assert.equal(mannco.searchParams.get("quality"), "Unusual");
-  assert.equal(mannco.searchParams.get("festivized"), "No festivized");
-  assert.equal(mannco.searchParams.get("killstreak"), "No");
-  assert.equal(mannco.searchParams.get("warpaints"), "No WarPaints");
-  assert.equal(buildMarketplaceHref(UNUSUALIFIER_SHAPE), "https://marketplace.tf/browse/tf2?sterm=Taunt%3A+The+Bunnyhopper+Unusualifier");
+  assert.equal(buildStnTradingHref(UNUSUALIFIER_SHAPE), "https://stntrading.eu/item/tf2/Unusual+Taunt%3A+The+Bunnyhopper+Unusualifier");
+  // The full name alone (confirmed live).
+  assert.equal(buildMannStoreHref(UNUSUALIFIER_SHAPE), "https://mannco.store/tf2?search=Unusual+Taunt%3A+The+Bunnyhopper+Unusualifier");
+  assert.equal(marketplaceHrefOf(UNUSUALIFIER_SHAPE), "https://marketplace.tf/browse/tf2?sterm=Taunt%3A+The+Bunnyhopper+Unusualifier");
 });

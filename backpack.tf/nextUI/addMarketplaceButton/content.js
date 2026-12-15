@@ -25,6 +25,9 @@ with the other tooltip buttons that resolve the item.
 */
 
 import { resolveStatsAndClassifieds, buildTargetToolFullName } from "../../../utils/tf2StatsLinks/index.js";
+import { linksFor, hrefFor, effectUnknownFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
+import { isSheenKillstreakerFilterEnabled } from "../../../utils/sheenKillstreakerFilterSetting.js";
+import { applyEffectUnknownHint } from "../../../utils/linkButtonStates.js";
 import { findLastContentLinksRow, buildTooltipButtonRow } from "../shared/tooltipButtonRow.js";
 import {
   CLASSIFIEDS_BUTTON_SELECTOR,
@@ -73,7 +76,7 @@ content-signature dedupe, which solved the identical "Vue recycles this DOM
 node" problem for a different feature.
 */
 async function addMarketplaceButtonTo(classifiedsAnchor) {
-  const { itemName, qualityId, targetItem, isAustralium, knownEffectId } = readClassifiedsAnchorParams(classifiedsAnchor);
+  const { itemName, qualityId, targetItem, isAustralium, knownEffectId, isStrangeElevated, isNonCraftable } = readClassifiedsAnchorParams(classifiedsAnchor);
   if (!itemName) return;
 
   const knownEffectName = findKnownEffectName(classifiedsAnchor);
@@ -125,10 +128,12 @@ async function addMarketplaceButtonTo(classifiedsAnchor) {
     : isKillstreakToolName(tooltipTitle)
       ? tooltipTitle
       : knownSkinName && knownWearTier
-        ? buildDecoratedWeaponNameRaw(knownSkinName, itemName, qualityId, knownWearTier)
+        ? buildDecoratedWeaponNameRaw(knownSkinName, itemName, qualityId, knownWearTier, isNonCraftable)
         : buildItemNameRaw(itemName, qualityId, {
             isFestivized,
             isAustralium,
+            isStrangeElevated,
+            isNonCraftable,
             killstreakPrefix: KILLSTREAK_TIER_PREFIXES[killstreakTier],
           });
 
@@ -143,7 +148,10 @@ async function addMarketplaceButtonTo(classifiedsAnchor) {
     knownKillstreakTier: killstreakTier,
     knownPaintName,
   });
-  if (!resolved.marketplaceHref) return;
+  const links = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: await isSheenKillstreakerFilterEnabled() });
+  const marketplaceHref = hrefFor(links, DESTINATIONS.MARKETPLACE);
+  if (!marketplaceHref) return;
+  const effectUnknown = effectUnknownFor(links, DESTINATIONS.MARKETPLACE);
 
   // The signature may have moved on again while the resolve above was in
   // flight (a fast re-hover) - a stale response landing now would overwrite
@@ -153,7 +161,8 @@ async function addMarketplaceButtonTo(classifiedsAnchor) {
 
   const existing = findExistingMarketplaceButton(classifiedsAnchor);
   if (existing) {
-    existing.href = resolved.marketplaceHref;
+    existing.href = marketplaceHref;
+    applyEffectUnknownHint(existing, effectUnknown);
     return;
   }
 
@@ -162,7 +171,8 @@ async function addMarketplaceButtonTo(classifiedsAnchor) {
   const targetRow = findLastContentLinksRow(classifiedsAnchor);
   if (!targetRow) return; // markup changed - don't guess where to put it
 
-  const row = buildTooltipButtonRow(classifiedsAnchor, { href: resolved.marketplaceHref, label: "marketplace.tf", markerClass: MARKETPLACE_BUTTON_CLASS });
+  const row = buildTooltipButtonRow(classifiedsAnchor, { href: marketplaceHref, label: "marketplace.tf", markerClass: MARKETPLACE_BUTTON_CLASS });
+  applyEffectUnknownHint(row.querySelector(`.${MARKETPLACE_BUTTON_CLASS}`), effectUnknown);
   targetRow.insertAdjacentElement("afterend", row);
 }
 

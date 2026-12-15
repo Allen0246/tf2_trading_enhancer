@@ -289,12 +289,18 @@ test("adds gladiator.tf/pricedb.io/marketplace.tf/mannco.store buttons to the se
   assert.ok(labels.includes("mannco.store"));
   assert.ok(!labels.includes("Steam Market"));
   // No posts.tf here - no schemaFixture at all was installed for this test,
-  // so buildPostsTfLink's own getItemDefindex lookup has nothing to resolve
+  // so posts.tf's getItemDefindex lookup has nothing to resolve
   // against (see the dedicated posts.tf test below).
   assert.ok(!labels.includes("posts.tf"));
 
   const gladiatorLink = links.find((l) => l.textContent === "gladiator.tf");
   assert.equal(gladiatorLink.href, "https://gladiator.tf/sales?item=Rocket+Launcher");
+
+  // stntrading.eu right before marketplace.tf, same as the inventory page.
+  const stnIndex = labels.indexOf("stntrading.eu");
+  assert.notEqual(stnIndex, -1);
+  assert.equal(labels[stnIndex + 1], "marketplace.tf");
+  assert.equal(links[stnIndex].href, "https://stntrading.eu/item/tf2/Rocket+Launcher");
 });
 
 // gladiator.tf names an Unusual "{Effect} {Item}", with the effect this
@@ -343,7 +349,7 @@ test("omits sheen/killstreaker from the mannco.store link when the Sheen/Killstr
 });
 
 // Decodes a posts.tf search URL's own "q" param the same way
-// utils/tf2StatsLinks/index.js's buildPostsTfLink encodes it - see
+// the link catalogue's posts.tf section encodes it - see
 // tests/tf2StatsLinksIndex.test.js's own decodePostsTfQuery.
 function decodePostsTfQuery(href) {
   const b64 = new URL(href).searchParams.get("q");
@@ -560,34 +566,29 @@ test("REGRESSION: a real 429 turns pricedb.io's slot into the rate-limit countdo
 // driving it through the full marketListingDetailModal()/mutation-observer
 // machinery above.
 
-const SIMPLE_RESOLVED = {
-  nextBpStatsHref: null,
-  nextClassifiedsHref: "https://next.backpack.tf/classifieds?itemName=Rocket+Launcher",
-  classifiedsHref: null,
-  postsTfHref: null,
-  marketplaceHref: null,
-};
+// A plain Rocket Launcher: the link catalogue gives it stats and classifieds links.
+const { buildItemIdentity } = await import("../utils/tf2StatsLinks/itemIdentity.js");
+const SIMPLE_RESOLVED = { itemIdentity: buildItemIdentity("Rocket Launcher", null) };
 
 test("buildModalSection shows just the stats links block", () => {
   installGlobals({ pathname: "/market/listings/440/Rocket%20Launcher" });
 
-  const section = buildModalSection(SIMPLE_RESOLVED, null, null, null);
+  const section = buildModalSection(SIMPLE_RESOLVED, {});
 
   assert.ok(section);
   assert.equal(section.children.length, 1, "only the stats-links block");
   const links = section.children[0].querySelectorAll("a");
   // createStatsRow (shared/priceWidgets.js) renders the site name as a plain
-  // text node, not link text - SIMPLE_RESOLVED only has nextClassifiedsHref
-  // set (no nextBpStatsHref), so the one link built is the "📰" classifieds
-  // icon, titled accordingly.
+  // text node, not link text; the "📰" classifieds icon is titled.
   assert.ok(links.some((l) => l.title === "Browse classifieds listings"));
+  assert.ok(links.some((l) => l.href === "https://next.backpack.tf/classifieds?itemName=Rocket+Launcher&quality=6&tradable=1&craftable=1&australium=0&killstreakTier=0&festivized=0&particle=none&texture=none&spell=none&paint=none"));
 });
 
 test("buildModalSection: no stats links resolved returns null (nothing to show at all)", () => {
   installGlobals({ pathname: "/market/listings/440/Rocket%20Launcher" });
-  const emptyResolved = { nextBpStatsHref: null, nextClassifiedsHref: null, classifiedsHref: null, postsTfHref: null, marketplaceHref: null };
+  const emptyResolved = { itemIdentity: null };
 
-  const section = buildModalSection(emptyResolved, null, null, null);
+  const section = buildModalSection(emptyResolved, {});
 
   assert.equal(section, null);
 });
@@ -603,8 +604,8 @@ test("REGRESSION: a run left stale during the setting read never appends its sec
   let settingReads = 0;
   const realGet = storage.get;
   storage.get = async (keys) => {
-    // Read #1 is resolveStatsAndClassifieds' own; #2 is the modal's, after it.
-    if (keys.includes("sheenKillstreakerFilterEnabled") && ++settingReads === 2) {
+    // The modal's own read, after resolveStatsAndClassifieds.
+    if (keys.includes("sheenKillstreakerFilterEnabled") && ++settingReads === 1) {
       await new Promise((resolve) => (releaseFirstSettingRead = resolve));
     }
     return realGet(keys);

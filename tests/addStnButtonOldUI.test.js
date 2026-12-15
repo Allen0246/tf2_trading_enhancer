@@ -31,8 +31,8 @@ globalThis.chrome = {
 };
 globalThis.fetch = async () => ({ json: async () => [] });
 
-const { addStnButton } = await import("../backpack.tf/oldUI/addStnButton/content.js");
-const { addMarketplaceButton } = await import("../backpack.tf/oldUI/addMarketplaceButton/content.js");
+const { addStnButton } = await import("../backpack.tf/classicUI/addStnButton/content.js");
+const { addMarketplaceButton } = await import("../backpack.tf/classicUI/addMarketplaceButton/content.js");
 
 // Same hand-rolled fake DOM as tests/addMarketplaceButtonOldUI.test.js - see
 // that file's own header comment for why this repo hand-rolls this instead
@@ -264,7 +264,7 @@ test("inserts an stntrading.eu button into the shared secondary link-buttons row
 
 // The actual live-reported ask: stntrading.eu has to land BEFORE
 // marketplace.tf in their shared row, regardless of which one resolves
-// first - see ../backpack.tf/oldUI/linkButtonsRow.js's own buttonOrder.
+// first - see ../backpack.tf/classicUI/linkButtonsRow.js's own buttonOrder.
 test("lands before marketplace.tf in the shared secondary row, even when marketplace.tf resolves first", async () => {
   installGlobals();
   const { content, additionalLinks } = buildPopover({ itemName: "Rocket Launcher", quality: 6 });
@@ -305,7 +305,7 @@ test("builds the general-case href from Steam's own market_hash_name convention 
   assert.equal(button.getAttribute("href"), "https://stntrading.eu/item/tf2/Strange+Rocket+Launcher");
 });
 
-// Confirmed live (scrap.tf/itemLinks/links.js's own buildStnTradingHref): an
+// Confirmed live (the link catalogue's stntrading.eu rule): an
 // Unusual keeps the literal "Unusual" word AND inserts the effect name right
 // after it - a third, distinct convention from both Steam's own name (no
 // effect) and gladiator.tf's community one (no "Unusual" word).

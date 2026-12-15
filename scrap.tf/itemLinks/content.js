@@ -1,8 +1,7 @@
 /*
-@description: Wires up the hover-and-wheel-click item card shown on every
-scrap.tf page: hovering an item tracks it as the pending selection, then
-middle-clicking it resolves and displays that item's identity and outbound
-links (see resolveItemDetails.js).
+@description: The item card on scrap.tf: middle-clicking an item tile shows
+that item's identity and outbound links (see ./itemCard.js and
+./resolveItemDetails.js).
 */
 import { createItemCard } from "./itemCard.js";
 import { SHEEN_KILLSTREAKER_FILTER_ENABLED_KEY } from "../../utils/sheenKillstreakerFilterSetting.js";
@@ -23,71 +22,59 @@ function stripTags(html) {
   return parsed.body.textContent.trim();
 }
 
+// scrap.tf's item tiles (inventories, banks, auctions, New Items clones).
+const ITEM_TILE_SELECTOR = ".item.hoverable";
+// MouseEvent.button for the wheel button.
+const MIDDLE_BUTTON = 1;
+
+/*
+@description: Shows an item's card (identity and outbound links, see
+./itemCard.js) when its tile is middle-clicked. Only on pages with
+scrap.tf's own item tooltip (.hover-over), which every page with item tiles
+has.
+
+Only the middle button: scrap.tf's Sell and Bank pages use left-click and
+Ctrl+click to select items. The tile comes from the click itself (whatever
+the pointer is on when the button goes down), and its name from its
+data-title attribute, which a copied (cloned) tile keeps even though it
+never gets scrap.tf's own tooltip listeners.
+*/
 export function itemLinks() {
-  // Only pages with scrap.tf's own item-hover tooltip container get the card
-  // (the item name itself is read from data-title, see the mousedown handler).
-  const hoverEl = document.querySelector(".hover-over");
-  if (!hoverEl) {
+  if (!document.querySelector(".hover-over")) {
     console.warn("[TF2 Trading Enhancer] Scrap.tf hover-over not found.");
     return;
   }
 
   const { update } = createItemCard();
 
-  // store pending hover info
-  let pendingItemEl = null;
+  // The item the card shows, shown again when a setting it depends on changes.
+  let shown = null;
 
-  // What the card currently shows (kept after mouseout, unlike
-  // pendingItemEl). Replayed when a Steam API key is saved, so a card showing
-  // the "Set Steam API key" fallback resolves immediately.
-  let lastShownArgs = null;
-
-  /* Get the item information */
-  document.addEventListener("mouseover", (e) => {
-    const item = e.target.closest(".item.hoverable");
-    if (!item) return;
-    pendingItemEl = item;
-  });
-
-  document.addEventListener("mouseout", (e) => {
-    if (e.target.closest(".item.hoverable")) pendingItemEl = null;
-  });
-
-  // Updates the item card when the user clicks with the mouse wheel on the item when hovering
+  // Capture phase: before scrap.tf's own handlers, so the wheel's autoscroll
+  // can be stopped for a click that shows a card.
   document.addEventListener(
     "mousedown",
-    (e) => {
-      //Verify if there is any pending item to be displayed
-      if (!pendingItemEl) return;
-
-      // Middle-click only: scrap.tf's Sell/Bank pages already use
-      // Ctrl+click for multi-select.
-      if (e.button !== 1) return;
-
-      // Read the name from the tile's own data-title attribute, not
-      // scrap.tf's .hover-over tooltip: cloned tiles (which scrap.tf pages
-      // can produce) keep attributes but not the listeners that drive that
-      // tooltip.
-      const name = stripTags(pendingItemEl.getAttribute("data-title"));
+    (event) => {
+      if (event.button !== MIDDLE_BUTTON) return;
+      const tile = event.target?.closest?.(ITEM_TILE_SELECTOR);
+      if (!tile) return;
+      const name = stripTags(tile.getAttribute("data-title"));
       if (!name) return;
 
-      // update item card
-      lastShownArgs = { name, itemEl: pendingItemEl };
-      update(name, pendingItemEl);
-
-      // prevent auto-scroll (mouse wheel click's own default action)
-      e.preventDefault();
+      event.preventDefault();
+      shown = { name, tile };
+      return update(name, tile);
     },
     true
   );
 
-  // Re-resolves whatever's currently shown the moment a Steam API key or the
-  // popup's sheen/killstreaker filter setting changes - see lastShownArgs' own
-  // note above. A no-op until the item card has actually shown something.
+  // A Steam API key saved, or the popup's sheen/killstreaker filter changed:
+  // the card's links may differ now, so it's resolved again.
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !("steamApiKey" in changes || SHEEN_KILLSTREAKER_FILTER_ENABLED_KEY in changes) || !lastShownArgs) return;
-    return update(lastShownArgs.name, lastShownArgs.itemEl);
+    if (areaName !== "local" || !shown) return;
+    if (!("steamApiKey" in changes) && !(SHEEN_KILLSTREAKER_FILTER_ENABLED_KEY in changes)) return;
+    return update(shown.name, shown.tile);
   });
 
-  console.log("[TF2 Trading Enhancer] Hover capture + wheel-click to update active.");
+  console.log("[TF2 Trading Enhancer] scrap.tf item card: middle-click an item to show it.");
 }

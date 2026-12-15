@@ -1,6 +1,6 @@
 /**
  * Adds a "next.backpack.tf:"/"backpack.tf:"/gladiator.tf/pricedb.io/posts.tf/
- * marketplace.tf/mannco.store stack of links under the item's preview image,
+ * stntrading.eu/marketplace.tf/mannco.store stack of links under the item's preview image,
  * as a block of its own (buildStandaloneBlock). Same link set steamcommunity.com/
  * itemQuickLinks (the inventory page) and stntrading.eu/link2Backpack build
  * for their own single item, reused here via utils/tf2StatsLinks/index.js's
@@ -12,9 +12,10 @@
  * per listing card: every card is the same base item, so per-card links
  * would only repeat the same row.
  */
-import { resolveStatsAndClassifieds, buildPricedbSearchName, buildGladiatorHref } from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../utils/tf2StatsLinks/index.js";
+import { hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
-import { fillPricedbSlot } from "../../utils/linkButtonStates.js";
+import { applyEffectUnknownHint, fillPricedbSlot } from "../../utils/linkButtonStates.js";
 import {
   createStatsRow,
   findImagePanel,
@@ -27,8 +28,8 @@ import {
 import {
   createButtonLink,
   createPricedbLoadingSlot,
+  createPostsTfButton,
   buildButtonRow,
-  buildMannStoreHref,
 } from "../shared/quickLinkButtons.js";
 import { findItemPicture, showEffectBehindPicture } from "../shared/itemEffectBackground.js";
 import { isEnglishSteamPage, loadEnglishPanelForMarketItem } from "../shared/englishItemDescription.js";
@@ -37,18 +38,34 @@ import { isEnglishSteamPage, loadEnglishPanelForMarketItem } from "../shared/eng
 // specifically for this reuse).
 import { findFabricatorOutputSheenAndKillstreaker } from "../itemQuickLinks/content.js";
 import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 
 // The info column's "★ Unusual Effect: X" line (findPageKnownSignals and
 // showHeaderPictureEffect).
 const UNUSUAL_EFFECT_LABEL = /^★?\s*Unusual Effect:\s*(.+)$/i;
 
+// How long an Unusual's page waits for the header's effect line, which
+// React can render after the picture (see showHeaderPictureEffect).
+const HEADER_EFFECT_WAIT_MS = 3000;
+
+const NO_SIGNALS = { knownEffectName: null, knownSheenName: null, knownKillstreakerName: null };
+
 /*
-@description: Reads this page's own item info panel's "★ Unusual Effect:
-X"/"Sheen: X"/"Killstreaker: X" labels, matching what
+@description: Reads the page header item's "★ Unusual Effect: X"/"Sheen:
+X"/"Killstreaker: X" labels, matching what
 steamcommunity.com/itemQuickLinks/content.js already does for the inventory
 page and steamcommunity.com/marketListingModal/content.js already does for
-this same page's own per-listing modal. When the panel or a label can't be
-read, buildStatsRowsBlock shows a caption saying the search is unfiltered.
+this same page's own per-listing modal. When a label can't be read,
+buildStatsRowsBlock shows a caption saying the search is unfiltered.
+
+Read from the header row (the image panel and the info column beside it,
+the same row showHeaderPictureEffect reads), first. Confirmed live: an
+Unusual's header item has no "Inspect in Game..." link or Buy button, so
+findMarketInfoPanels (which starts from those) never reached its effect
+line, and the links showed every effect while the picture showed the right
+one. findMarketInfoPanels' first panel still fills in whatever the row
+lacks. On an Unusual's page the row is watched for a short while for the
+effect line, which React can render after the picture.
 
 Falls back to findFabricatorOutputSheenAndKillstreaker for Sheen/Killstreaker
 specifically - a Kit Fabricator's own listing has no bare "Sheen: X" line at
@@ -56,18 +73,53 @@ all, only a parenthesized one inside its OUTPUT section (same DOM shape the
 inventory page's own item panel renders, since it's the same underlying
 description text) - same fallback order as itemQuickLinks/content.js.
 @returns: {knownEffectName: ?string, knownSheenName: ?string, knownKillstreakerName: ?string} -
-all null if the info panel itself couldn't be found at all.
+all null if nothing could be read.
 */
 async function findPageKnownSignals(panel) {
-  const infoPanel = isEnglishSteamPage() ? findMarketInfoPanels()[0] : await loadHeaderEnglishPanel(panel);
-  if (!infoPanel) return { knownEffectName: null, knownSheenName: null, knownKillstreakerName: null };
+  if (!isEnglishSteamPage()) {
+    const englishPanel = await loadHeaderEnglishPanel(panel);
+    return englishPanel ? readKnownSignals(englishPanel) : NO_SIGNALS;
+  }
 
-  const fabricatorOutput = findFabricatorOutputSheenAndKillstreaker(infoPanel);
+  const row = panel.parentElement;
+  if (row && /\bUnusual\b/.test(getMarketListingItemNameFromUrl() || "")) {
+    await waitForLabel(row, UNUSUAL_EFFECT_LABEL, HEADER_EFFECT_WAIT_MS);
+  }
+  const fromRow = row ? readKnownSignals(row) : NO_SIGNALS;
+  const infoPanel = findMarketInfoPanels()[0];
+  const fromPanel = infoPanel ? readKnownSignals(infoPanel) : NO_SIGNALS;
   return {
-    knownEffectName: findLabeledValue(infoPanel, UNUSUAL_EFFECT_LABEL),
-    knownSheenName: findLabeledValue(infoPanel, /^Sheen:\s*(.+)$/i) || fabricatorOutput.sheenName,
-    knownKillstreakerName: findLabeledValue(infoPanel, /^Killstreaker:\s*(.+)$/i) || fabricatorOutput.killstreakerName,
+    knownEffectName: fromRow.knownEffectName || fromPanel.knownEffectName,
+    knownSheenName: fromRow.knownSheenName || fromPanel.knownSheenName,
+    knownKillstreakerName: fromRow.knownKillstreakerName || fromPanel.knownKillstreakerName,
   };
+}
+
+function readKnownSignals(container) {
+  const fabricatorOutput = findFabricatorOutputSheenAndKillstreaker(container);
+  return {
+    knownEffectName: findLabeledValue(container, UNUSUAL_EFFECT_LABEL),
+    knownSheenName: findLabeledValue(container, /^Sheen:\s*(.+)$/i) || fabricatorOutput.sheenName,
+    knownKillstreakerName: findLabeledValue(container, /^Killstreaker:\s*(.+)$/i) || fabricatorOutput.killstreakerName,
+  };
+}
+
+// Resolves once container shows a label matching pattern, or after
+// timeoutMs, whichever comes first.
+function waitForLabel(container, pattern, timeoutMs) {
+  if (findLabeledValue(container, pattern)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (findLabeledValue(container, pattern)) done();
+    });
+    const timer = setTimeout(done, timeoutMs);
+    function done() {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    }
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+  });
 }
 
 /*
@@ -108,33 +160,30 @@ The captions only show for what genuinely couldn't be read, not as a blanket
 disclaimer. A Basic Killstreak item (tier 1) has neither attribute at all,
 so it's excluded (tier >= 2 only). Both captions can show together for the (rare)
 case of an Unusual Killstreak weapon.
+links: {gladiatorHref, pricedbSlot, mannStoreHref, stnHref, hasKey} (hasKey:
+whether a Steam Web API key is saved, for posts.tf's key hint).
 @returns: the wrapper element, or null if nothing had anything to show
 (mirrors createStatsRow's own null-when-empty behavior).
 */
-function buildStatsRowsBlock(resolved, gladiatorHref, pricedbSlot, mannStoreHref, knownSignals, sheenKillstreakerFilterEnabled) {
+function buildStatsRowsBlock(resolved, { gladiatorHref, pricedbSlot, mannStoreHref, stnHref, marketplace = {}, hasKey }, knownSignals, sheenKillstreakerFilterEnabled) {
   const wrapper = document.createElement("div");
   wrapper.style.display = "flex";
   wrapper.style.flexDirection = "column";
   wrapper.style.alignItems = "flex-start";
   wrapper.style.gap = "5px";
 
-  const isUnusual = resolved.classifiedsFilters?.quality === "Unusual";
+  // An Unusual of any kind (a skinned weapon too) whose effect the page
+  // doesn't label: the links show every effect.
+  const isUnusual = resolved.itemIdentity?.quality === "Unusual";
   if (isUnusual && !knownSignals.knownEffectName) {
     wrapper.appendChild(createCaption("Search without unusual effect filter"));
   }
 
-  // Killstreak tier lives in a different spot per item type - the generic
-  // (plain weapon) branch's own killstreakTier field for a normal Killstreak
-  // weapon, killstreakKit.tier for a Kit, or fabricatorKit.tier for a
-  // Fabricator (see utils/tf2StatsLinks/index.js's resolveClassifiedsFilters) - a
-  // Fabricator's own finished Kit has a fixed Sheen/Killstreaker too (see
-  // findFabricatorOutputSheenAndKillstreaker's own note), so it needs this
-  // same caption fallback when neither could be read.
-  const killstreakTier =
-    resolved.classifiedsFilters?.killstreakTier ??
-    resolved.classifiedsFilters?.killstreakKit?.tier ??
-    resolved.classifiedsFilters?.fabricatorKit?.tier ??
-    0;
+  // The identity's killstreak tier covers every kind: a Killstreak weapon, a
+  // skinned or Unusual one, a Kit, and a Fabricator (whose finished Kit has a
+  // fixed Sheen/Killstreaker too, see findFabricatorOutputSheenAndKillstreaker),
+  // so each needs this caption when neither could be read.
+  const killstreakTier = resolved.itemIdentity?.killstreakTier ?? 0;
   // Only shown while the toggle is actually on, once a user turns
   // Sheen/Killstreaker filtering off in General settings, the resulting
   // unfiltered search is expected behavior, not a fallback worth apologizing
@@ -143,37 +192,60 @@ function buildStatsRowsBlock(resolved, gladiatorHref, pricedbSlot, mannStoreHref
     wrapper.appendChild(createCaption("Search without sheen and killstreaker filter"));
   }
 
-  const nextRow = createStatsRow("next.backpack.tf", resolved.nextBpStatsHref, resolved.nextClassifiedsHref);
+  // The stats and classifieds links come from the link catalogue (the
+  // effect-unknown "!" when one shows every Unusual effect).
+  const statsLinks = linksFor(resolved.itemIdentity);
+  const classifiedsLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled });
+  const nextRow = createStatsRow(
+    "next.backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    null,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
   if (nextRow) wrapper.appendChild(nextRow);
 
-  const classicRow = createStatsRow("backpack.tf", resolved.bpStatsHref, resolved.classifiedsHref);
+  const classicRow = createStatsRow(
+    "backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    null,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
   if (classicRow) wrapper.appendChild(classicRow);
 
   // Same button-styled row pairing steamcommunity.com/itemQuickLinks/content.js
   // established (gladiator.tf+pricedb.io+posts.tf on their own row,
-  // marketplace.tf+mannco.store on theirs) - no Steam Market button here,
-  // unlike that page, since this page IS Steam Market. resolved.postsTfHref
-  // comes for free off the same resolveStatsAndClassifieds call already made
-  // above (see utils/tf2StatsLinks/index.js's own buildPostsTfLink) - no new
-  // resolution logic needed.
+  // stntrading.eu+marketplace.tf+mannco.store on theirs) - no Steam Market button here,
+  // unlike that page, since this page IS Steam Market. posts.tf's link comes
+  // from the link catalogue, like the others.
   const gladiatorRowButtons = [
     createButtonLink("gladiator.tf", gladiatorHref),
     // Loading slot, settled once the block is on the page (fillPricedbSlot).
     pricedbSlot,
-    createButtonLink("posts.tf", resolved.postsTfHref),
+    createPostsTfButton(linksFor(resolved.itemIdentity), { showKeyHint: !hasKey }),
   ].filter(Boolean);
   if (gladiatorRowButtons.length) wrapper.appendChild(buildButtonRow(gladiatorRowButtons));
 
-  const marketplaceRowButtons = [createButtonLink("marketplace.tf", resolved.marketplaceHref), createButtonLink("mannco.store", mannStoreHref)].filter(
-    Boolean
-  );
+  // stntrading.eu right before marketplace.tf, same as the inventory page.
+  const marketplaceRowButtons = [
+    createButtonLink("stntrading.eu", stnHref),
+    applyEffectUnknownHint(createButtonLink("marketplace.tf", marketplace.href), marketplace.effectUnknown),
+    createButtonLink("mannco.store", mannStoreHref),
+  ].filter(Boolean);
   if (marketplaceRowButtons.length) wrapper.appendChild(buildButtonRow(marketplaceRowButtons));
 
   // Checks for a real link having landed in wrapper, rather than just every
   // individual row being empty - the captions can end up as wrapper's only
   // children when nothing at all resolved, and that alone isn't "something
   // to show". In practice gladiator.tf is always buildable once itemName
-  // resolves (see buildGladiatorHref), so this is almost always true.
+  // resolves (see the link catalogue), so this is almost always true.
   return wrapper.querySelector("a") ? wrapper : null;
 }
 
@@ -248,31 +320,31 @@ export function marketListingLinks() {
     // search whenever the panel can't be found or a specific label hasn't
     // rendered into it yet (buildStatsRowsBlock's own captions say so).
     const knownSignals = await findPageKnownSignals(panel);
-    // resolveStatsAndClassifieds/createSteamMarketLink already gate
-    // themselves internally (see resolveClassifiedsFilters' own note) -
-    // buildMannStoreHref reads knownSignals.knownSheenName/
-    // knownKillstreakerName directly though (its fabricatorKit/killstreakKit
-    // branch bypasses classifiedsFilters entirely), so that one call needs
-    // its own gated copy here.
+    // resolveStatsAndClassifieds gates sheen and killstreaker itself; the
+    // link catalogue takes the setting as an input.
     const sheenKillstreakerFilterEnabled = await isSheenKillstreakerFilterEnabled();
 
     // pricedb.io is looked up after the block is shown (fillPricedbSlot
     // below), so its lookup never holds the other links back.
-    const resolved = await resolveStatsAndClassifieds(itemName, knownSignals);
+    // Steam's names keep an item's "The".
+    const resolved = await resolveStatsAndClassifieds(itemName, { ...knownSignals, shownName: itemName });
 
-    // gladiator.tf names an Unusual "{Effect} {Item}", same as pricedb.io.
-    const gladiatorHref = buildGladiatorHref(buildPricedbSearchName(itemName, resolved.classifiedsFilters));
+    // gladiator.tf and pricedb.io search by the item's community name.
+    const gladiatorHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR);
     const pricedbSlot = createPricedbLoadingSlot();
-    const mannStoreKnownSignals = sheenKillstreakerFilterEnabled
-      ? knownSignals
-      : { ...knownSignals, knownSheenName: null, knownKillstreakerName: null };
-    const mannStoreHref = resolved.classifiedsFilters ? buildMannStoreHref(resolved.classifiedsFilters, mannStoreKnownSignals, itemName) : null;
+    const mannStoreHref = hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.MANNCO_STORE);
+
+    const stnHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING);
+    const marketplaceLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled });
+    const marketplace = {
+      href: hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+      effectUnknown: effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+    };
+    const hasKey = await hasSteamApiKey();
 
     const statsRows = buildStatsRowsBlock(
       resolved,
-      gladiatorHref,
-      pricedbSlot,
-      mannStoreHref,
+      { gladiatorHref, pricedbSlot, mannStoreHref, stnHref, marketplace, hasKey },
       knownSignals,
       sheenKillstreakerFilterEnabled
     );
@@ -300,7 +372,7 @@ export function marketListingLinks() {
     }).observe(document.body, { childList: true, subtree: true });
 
     fillPricedbSlot(pricedbSlot, {
-      lookup: () => searchPricedbSkuStatus(buildPricedbSearchName(itemName, resolved.classifiedsFilters)),
+      lookup: () => searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)),
       buildLink: (href) => createButtonLink("pricedb.io", href),
     });
   });

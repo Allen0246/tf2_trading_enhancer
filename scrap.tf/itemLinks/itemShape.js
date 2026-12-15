@@ -5,11 +5,10 @@ a hovered item's raw tooltip name + DOM element into one resolved "shape"
 building needs). skinDetection.js/toolVariants.js/tooltipData.js each
 resolve one slice; links.js turns the finished shape into URLs.
 */
-import { getEffectId, getItemDefindex, getItemNameByDefindex, getCanonicalItemName, getTauntNameByIcon, iconNameFromUrl } from "../../utils/tf2Schema.js";
+import { getEffectId, getItemDefindex, getItemNameByDefindex, getCanonicalItemName, getTauntNameByIcon, iconNameFromUrl, hasSchemaAccess } from "../../utils/tf2Schema.js";
 import { getQualityNameFromClassList } from "../../utils/tf2Quality.js";
 import { stripNamePrefix } from "../../utils/tf2ItemName.js";
-import { FABRICATOR_PRICEINDEX_PREFIX_BY_TIER } from "../../utils/tf2StatsLinks/fabricatorKit.js";
-import { SHEEN_IDS, KILLSTREAKER_IDS, SPELL_IDS, PAINT_IDS } from "../../utils/tf2AttributeIds.js";
+import { PAINT_IDS } from "../../utils/tf2AttributeIds.js";
 import { getKillstreakTier } from "../shared/getKillstreakTier.js";
 import { detectSkin } from "./skinDetection.js";
 import { detectToolVariants } from "./toolVariants.js";
@@ -71,7 +70,7 @@ function detectOwnKillstreakTier(itemEl) {
 /*
 @description: Resolves every schema/id-table-backed lookup detectItemShape
 needs (Unusual effect id, Kit/Fabricator/Strangifier target weapon defindex,
-Sheen/Killstreaker/Spell/Paint ids): every input is already-parsed name
+Paint): every input is already-parsed name
 data, every output is an id or null, kept apart from detectItemShape's
 synchronous name parsing for readability.
 @returns: exactly the id-related fields detectItemShape's own return object
@@ -85,27 +84,11 @@ async function resolveShapeIds({
   targetToolTargetName,
   isFabricatorKit,
   fabricatorKitTargetName,
-  fabricatorKitTier,
-  skin,
-  sheenName,
-  killstreakerName,
-  spellName,
   paintName,
 }) {
-  // backpack.tf's and next.backpack.tf's stats pages share the same URL scheme
-  // for normal items (only the domain differs), and for Unusuals both need the
-  // effect's numeric particle id as an extra path segment (.../Unusual/Name/
-  // Tradable/Craftable/{effectId}) - without it the link 404s/redirects to a
-  // search page instead of the actual item. Rather than link either one
-  // somewhere wrong (or show two identical "set up your key" buttons), fall
-  // back to one combined prompt pointing at the Steam key signup page when the
-  // effect can't be resolved.
-  let effectId = null;
-  let effectUnresolved = false;
-  if (unusualEffectName) {
-    effectId = await getEffectId(unusualEffectName);
-    effectUnresolved = !effectId;
-  }
+  // Several destinations need an Unusual's numeric effect id; without it
+  // they search every effect (the link catalogue marks them so).
+  const effectId = unusualEffectName ? await getEffectId(unusualEffectName) : null;
 
   // Killstreak Kits target a weapon's separate "Upgradeable" schema entry, not
   // its normal drop defindex - confirmed live via Valve's schema: stock
@@ -114,59 +97,20 @@ async function resolveShapeIds({
   // and an "Upgradeable " one ("Upgradeable TF_WEAPON_ROCKETLAUNCHER",
   // defindex 205) - Kits/Strangifiers/etc. target the latter. getItemDefindex
   // (tf2Schema.js) already prefers the Upgradeable variant when both exist.
-  let kitTargetDefindex = null;
-  let kitDefindexUnresolved = false;
-  if (isKillstreakKit) {
-    kitTargetDefindex = await getItemDefindex(killstreakKitTargetName);
-    kitDefindexUnresolved = !kitTargetDefindex;
-  }
-
-  let targetToolDefindex = null;
-  let targetToolDefindexUnresolved = false;
-  if (isTargetTool) {
-    targetToolDefindex = await getItemDefindex(targetToolTargetName);
-    targetToolDefindexUnresolved = !targetToolDefindex;
-  }
-
+  // The target item's defindex, for the item identity (the link catalogue's
+  // stats links say "needs key" without it).
+  const kitTargetDefindex = isKillstreakKit ? await getItemDefindex(killstreakKitTargetName) : null;
+  const targetToolDefindex = isTargetTool ? await getItemDefindex(targetToolTargetName) : null;
   const fabricatorTargetDefindex = isFabricatorKit ? await getItemDefindex(fabricatorKitTargetName) : null;
 
-  // No confirmed Basic-tier priceindex prefix (see
-  // FABRICATOR_PRICEINDEX_PREFIX_BY_TIER in utils/tf2StatsLinks/fabricatorKit.js), so
-  // fabricatorPriceindex stays null for that tier (folded into
-  // statsUnresolved below) rather than guessed. An unresolved target
-  // defindex leaves it null too, so fabricatorUnresolved covers both cases.
-  const fabricatorPriceindexPrefix = isFabricatorKit ? FABRICATOR_PRICEINDEX_PREFIX_BY_TIER[fabricatorKitTier] : null;
-  const fabricatorPriceindex =
-    fabricatorPriceindexPrefix && fabricatorTargetDefindex ? `${fabricatorPriceindexPrefix}-${fabricatorTargetDefindex}` : null;
-  const fabricatorUnresolved = isFabricatorKit && !fabricatorPriceindex;
-
-  const statsUnresolved =
-    effectUnresolved ||
-    kitDefindexUnresolved ||
-    targetToolDefindexUnresolved ||
-    fabricatorUnresolved ||
-    (skin.isDecoratedWeapon && skin.skinWeaponUnresolved);
-
-  // Confirmed live: classic backpack.tf's own Sheen filter checkbox uses the
-  // exact same value (e.g. value="7" for Hot Rod, data-key="sheen") as
-  // next.backpack.tf's dropdown - Killstreaker uses the same "killstreaker"
-  // data-key too, so one id table (utils/tf2AttributeIds.js) serves both sites.
-  const sheenId = sheenName ? SHEEN_IDS[sheenName] : null;
-  const killstreakerId = killstreakerName ? KILLSTREAKER_IDS[killstreakerName] : null;
-  // Confirmed live only on next.backpack.tf's classifieds - classic
-  // backpack.tf's equivalent isn't confirmed yet.
-  const spellId = spellName ? SPELL_IDS[spellName] : null;
+  // The paint's own color, for the card's "Painted" line.
   const paintEntry = paintName ? PAINT_IDS[paintName] : null;
 
   return {
     effectId,
     kitTargetDefindex,
     targetToolDefindex,
-    fabricatorPriceindex,
-    statsUnresolved,
-    sheenId,
-    killstreakerId,
-    spellId,
+    fabricatorTargetDefindex,
     paintEntry,
   };
 }
@@ -198,6 +142,9 @@ export async function detectItemShape(rawName, itemEl) {
   // (see getCanonicalItemName). A no-op for quality-prefixed names, which
   // never match a schema key; it helps bare Unique-quality names. See #151.
   const name = await getCanonicalItemName(nameTagResolved);
+  // Whether that correction could run: only then does a bare name without
+  // "The" mean the item takes none.
+  const nameCheckedBySchema = await hasSchemaAccess();
 
   // --- QUALITY DETECTION ---
   const classQualityName = getQualityNameFromClassList(itemEl.classList);
@@ -223,7 +170,6 @@ export async function detectItemShape(rawName, itemEl) {
   // The "uncraft" class is not always present (e.g. a Waterlogged Lab Coat
   // whose tooltip reads "Uncraftable"), so the tooltip text counts too.
   const isUncraft = itemEl.classList.contains("uncraft") || isMarkedUncraftableInTooltip(itemEl);
-  const craftPathSegment = isUncraft ? "Non-Craftable" : "Craftable";
 
   // --- SHEEN / KILLSTREAKER / LEVEL / PAINT / SPELL DETECTION (tooltip data) ---
   const sheenName = getSheenName(itemEl);
@@ -252,10 +198,6 @@ export async function detectItemShape(rawName, itemEl) {
   // does not hardcode.
   const baseName = stripNamePrefix(name, qualityName);
 
-  // Name used for Stats: include Festive/KS prefixes if any.
-  const statsName = festivePrefix + ksPrefix + baseName;
-  const encodedStatsName = encodeURIComponent(statsName);
-
   // --- BOTKILLER DETECTION ---
   // A Botkiller weapon is a distinct, permanently-Strange weapon variant
   // ("{Grade} Botkiller {Weapon} Mk.{Tier}") - confirmed live via
@@ -275,12 +217,12 @@ export async function detectItemShape(rawName, itemEl) {
   // The title is just "Unusualifier" and its defindex (9258) is shared by
   // every target, but scrap.tf draws the tile with the target taunt's own
   // icon (seen live: background-image .../icons/taunt_the_bunnyhopper....png).
-  // Only treated as one once both the taunt and its defindex resolve;
-  // otherwise the links stay the plain "Unusualifier" ones.
-  const unusualifierTargetName =
-    baseName === "Unusualifier" ? await getTauntNameByIcon(iconNameFromUrl(itemEl.getAttribute("style"))) : null;
+  // Always an Unusualifier; the taunt (and its defindex) only when the item
+  // schema can read the icon, which needs a Steam Web API key. Without the
+  // taunt, the link catalogue gives the links that need it the key hint.
+  const isUnusualifier = baseName === "Unusualifier";
+  const unusualifierTargetName = isUnusualifier ? await getTauntNameByIcon(iconNameFromUrl(itemEl.getAttribute("style"))) : null;
   const unusualifierTargetDefindex = unusualifierTargetName ? await getItemDefindex(unusualifierTargetName) : null;
-  const isUnusualifier = !!unusualifierTargetDefindex;
 
   // --- KILLSTREAK KIT / KIT FABRICATOR / TARGET-ITEM TOOL (Strangifier) DETECTION ---
   const toolVariants = detectToolVariants(name);
@@ -302,11 +244,7 @@ export async function detectItemShape(rawName, itemEl) {
     effectId,
     kitTargetDefindex,
     targetToolDefindex,
-    fabricatorPriceindex,
-    statsUnresolved,
-    sheenId,
-    killstreakerId,
-    spellId,
+    fabricatorTargetDefindex,
     paintEntry,
   } = await resolveShapeIds({
     unusualEffectName,
@@ -316,11 +254,6 @@ export async function detectItemShape(rawName, itemEl) {
     targetToolTargetName,
     isFabricatorKit,
     fabricatorKitTargetName,
-    fabricatorKitTier,
-    skin,
-    sheenName,
-    killstreakerName,
-    spellName,
     paintName,
   });
 
@@ -328,9 +261,9 @@ export async function detectItemShape(rawName, itemEl) {
     // --- base identity ---
     qualityName,
     isUncraft,
-    craftPathSegment,
     baseName,
-    encodedStatsName,
+    // Whether the schema corrected the name (see itemIdentity.js's takesThe).
+    nameCheckedBySchema,
 
     // --- Botkiller weapon variant ---
     isBotkiller,
@@ -354,14 +287,11 @@ export async function detectItemShape(rawName, itemEl) {
 
     // --- display-only attributes (data-content derived) ---
     sheenName,
-    sheenId,
     killstreakerName,
-    killstreakerId,
     level,
     paintName,
     paintEntry,
     spellName,
-    spellId,
 
     // --- Decorated Weapon (skin already applied to a weapon) ---
     isDecoratedWeapon: skin.isDecoratedWeapon,
@@ -371,14 +301,14 @@ export async function detectItemShape(rawName, itemEl) {
     skinQualityName: skin.skinQualityName,
     skinHasUnusualEffect: skin.skinHasUnusualEffect,
     textureId: skin.textureId,
-    wearTierId: skin.wearTierId,
+    // A skin whose weapon couldn't be looked up (needs the TF2 schema).
+    skinWeaponUnresolved: !!skin.skinWeaponUnresolved,
 
     // --- standalone War Paint tool ---
     isWarPaintTool: skin.isWarPaintTool,
     warPaintToolSkinName: skin.warPaintToolSkinName,
     warPaintToolWearName: skin.warPaintToolWearName,
     warPaintToolQuality: skin.warPaintToolQuality,
-    warPaintToolQualityId: skin.warPaintToolQualityId,
     warPaintToolTextureId: skin.warPaintToolTextureId,
     // Whether Strange-tracking is attached, independent of qualityName -
     // see detectSkin's own hasStrangeTracking note (used by links.js's
@@ -397,7 +327,7 @@ export async function detectItemShape(rawName, itemEl) {
     fabricatorKitTargetName,
     fabricatorKitTier,
     fabricatorKitTierWord,
-    fabricatorPriceindex,
+    fabricatorTargetDefindex,
 
     // --- target-item tool (Strangifier, or a Strangifier Chemistry Set) ---
     isTargetTool,
@@ -405,14 +335,9 @@ export async function detectItemShape(rawName, itemEl) {
     targetToolBaseItemName,
     targetToolDefindex,
 
-    // --- Taunt Unusualifier, with its target taunt resolved ---
+    // --- Taunt Unusualifier; its target taunt when the schema read it ---
     isUnusualifier,
-    unusualifierTargetName: isUnusualifier ? unusualifierTargetName : null,
+    unusualifierTargetName,
     unusualifierTargetDefindex,
-
-    // whether any stats-page link couldn't be reliably resolved - if so,
-    // links.js shows a "set up your Steam API key" prompt instead of a
-    // potentially-broken stats link.
-    statsUnresolved,
   };
 }

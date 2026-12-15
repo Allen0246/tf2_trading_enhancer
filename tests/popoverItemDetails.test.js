@@ -6,7 +6,7 @@ import {
   buildSchemaDecoratedWeaponName,
   findTargetToolFullName,
   readClassifiedsLinkParams,
-} from "../backpack.tf/oldUI/popoverItemDetails.js";
+} from "../backpack.tf/classicUI/popoverItemDetails.js";
 
 // Minimal fake popover: a content root whose closest(".popover") is an outer
 // container holding an optional ".popover-title", plus an optional
@@ -34,6 +34,15 @@ test("buildItemNameRaw keeps the literal 'Unusual' word unless an effect name is
   assert.equal(buildItemNameRaw("Team Captain", 5, { knownEffectName: "Purple Energy" }), "Purple Energy Team Captain");
   // The effect name only replaces the Unusual quality word, never another quality.
   assert.equal(buildItemNameRaw("Rocket Launcher", 11, { knownEffectName: "Hot" }), "Strange Rocket Launcher");
+});
+
+test("buildItemNameRaw keeps a Strange Unusual's 'Strange' in front: Steam's market name and the community name", () => {
+  assert.equal(buildItemNameRaw("Lil' Bitey", 5, { isStrangeElevated: true }), "Strange Unusual Lil' Bitey");
+  assert.equal(buildItemNameRaw("Lil' Bitey", 5, { isStrangeElevated: true, knownEffectName: "Jellyfish Field" }), "Strange Jellyfish Field Lil' Bitey");
+  // Only an Unusual: another quality's elevated Strange is left as it was.
+  assert.equal(buildItemNameRaw("Camera Beard", 1, { isStrangeElevated: true }), "Strange Genuine Camera Beard");
+  assert.equal(buildItemNameRaw("Camera Beard", 3, { isStrangeElevated: true }), "Strange Vintage Camera Beard");
+  assert.equal(buildItemNameRaw("Rocket Launcher", 11, { isStrangeElevated: true }), "Strange Rocket Launcher");
 });
 
 test("decorated weapon names: readable form joins with a space, schema form follows each matcher's own shape", () => {
@@ -78,11 +87,20 @@ test("readClassifiedsLinkParams reads the classifieds anchor's params, treating 
     isAustralium: true,
     isNonCraftable: true,
     knownEffectId: 94,
+    isStrangeElevated: false,
   });
 
   const plain = readClassifiedsLinkParams(makeRoot({ classifiedsHref: "/classifieds?item=Bonk Boy&quality=6&particle=0" }));
   assert.equal(plain.knownEffectId, null);
   assert.equal(plain.killstreakTier, 0);
+
+  // Confirmed live (Strange Jellyfish Field Lil' Bitey): a Strange Unusual's
+  // link adds elevated=11.
+  const strangeUnusual = readClassifiedsLinkParams(
+    makeRoot({ classifiedsHref: "/classifieds?item=Lil' Bitey&quality=5&tradable=1&craftable=1&australium=-1&particle=281&killstreak_tier=0&elevated=11" })
+  );
+  assert.equal(strangeUnusual.isStrangeElevated, true);
+  assert.equal(strangeUnusual.knownEffectId, 281);
 
   assert.equal(readClassifiedsLinkParams(makeRoot()), null);
   assert.equal(readClassifiedsLinkParams(makeRoot({ classifiedsHref: "/classifieds?quality=6" })), null);

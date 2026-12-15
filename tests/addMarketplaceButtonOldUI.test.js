@@ -41,8 +41,9 @@ globalThis.fetch = async () => ({
   ],
 });
 
-const { addMarketplaceButton } = await import("../backpack.tf/oldUI/addMarketplaceButton/content.js");
+const { addMarketplaceButton } = await import("../backpack.tf/classicUI/addMarketplaceButton/content.js");
 const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+const { EFFECT_UNKNOWN_HINT_TITLE } = await import("../utils/linkButtonStates.js");
 
 // Same hand-rolled fake DOM (attribute-substring `*=` matcher, closest/
 // querySelectorAll/matches) as tests/addMarketplaceButton.test.js - see that
@@ -84,6 +85,7 @@ class FakeElement {
     this._attrs = {};
     this.isConnected = true;
     this.style = {};
+    this.dataset = {};
     const classSet = new Set();
     this.classList = {
       contains: (c) => classSet.has(c),
@@ -166,6 +168,7 @@ function makeDocument(rootChildren = []) {
   return {
     body,
     createElement: (tag) => new FakeElement(tag),
+    createElementNS: (namespace, tag) => new FakeElement(tag),
     querySelectorAll: (selector) => body.querySelectorAll(selector),
     querySelector: (selector) => body.querySelector(selector),
   };
@@ -204,7 +207,7 @@ function getMarketplaceButton(root) {
 // own "#popover-search-links" row: <a href="/classifieds?item=...&
 // quality=...&tradable=1&craftable=1&australium=-1&particle=94&
 // killstreak_tier=0">.
-function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", australium = "-1", killstreakTier = 0, particle = null } = {}) {
+function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", australium = "-1", killstreakTier = 0, particle = null, elevated = null } = {}) {
   const anchor = new FakeElement("a");
   const params = new URLSearchParams({
     item: itemName,
@@ -215,6 +218,7 @@ function buildClassifiedsAnchor(itemName, { quality = 6, craftable = "1", austra
     killstreak_tier: String(killstreakTier),
   });
   if (particle != null) params.set("particle", String(particle));
+  if (elevated != null) params.set("elevated", String(elevated));
   anchor.setAttribute("href", `/classifieds?${params.toString()}`);
   return anchor;
 }
@@ -259,6 +263,7 @@ function buildPopover({
   spellLine,
   spellTypeLabel = "Footsteps Spell",
   paintLine,
+  elevated = null,
 } = {}) {
   const content = new FakeElement("div");
   content.className = "popover-content";
@@ -275,7 +280,7 @@ function buildPopover({
 
   const searchLinks = new FakeElement("dd");
   searchLinks.setAttribute("id", "popover-search-links");
-  searchLinks.appendChild(buildClassifiedsAnchor(itemName, { quality, craftable, australium, killstreakTier, particle }));
+  searchLinks.appendChild(buildClassifiedsAnchor(itemName, { quality, craftable, australium, killstreakTier, particle, elevated }));
   content.appendChild(searchLinks);
 
   const additionalLinks = new FakeElement("dd");
@@ -319,7 +324,7 @@ test("inserts a marketplace.tf button into the shared link-buttons row (not the 
   assert.equal(additionalLinks.children.length, 1); // native row untouched
   // marketplace.tf/mannco.store now share their OWN "secondary" row, split
   // out from gladiator.tf/pricedb.io/posts.tf's own "primary" row - see
-  // ../backpack.tf/oldUI/linkButtonsRow.js's own header note.
+  // ../backpack.tf/classicUI/linkButtonsRow.js's own header note.
   const row = content.querySelector(".tf2te-link-buttons-row-secondary");
   assert.equal(row.children[0], button);
 });
@@ -337,6 +342,56 @@ test("REGRESSION: the icon is sized to match the row's other icons, not left at 
   assert.ok(icon);
   assert.equal(icon.style.width, "14px");
   assert.equal(icon.style.height, "14px");
+});
+
+test("an Unusual with no effect on the popover searches every effect and the button says so; one with its particle doesn't", async () => {
+  installGlobals();
+  const unknown = buildPopover();
+  global.document = makeDocument([unknown.content]);
+  addMarketplaceButton();
+  await flush();
+  const unknownButton = getMarketplaceButton(unknown.content);
+  assert.equal(new URL(unknownButton.getAttribute("href"), "https://marketplace.tf/").searchParams.has("seffect[]"), false);
+  assert.equal(unknownButton.title, EFFECT_UNKNOWN_HINT_TITLE);
+
+  installGlobals();
+  const known = buildPopover({ particle: 94 });
+  global.document = makeDocument([known.content]);
+  addMarketplaceButton();
+  await flush();
+  const knownButton = getMarketplaceButton(known.content);
+  assert.equal(new URL(knownButton.getAttribute("href"), "https://marketplace.tf/").searchParams.get("seffect[]"), "94");
+  assert.equal(knownButton.title, undefined);
+});
+
+// Seen live (2026-12-15): Strange Jellyfish Field Lil' Bitey sent sstrange=0;
+// its classifieds link says elevated=11.
+test("REGRESSION: a Strange Unusual sends sstrange=1, a plain Unusual sstrange=0", async () => {
+  for (const [elevated, expected] of [
+    [11, "1"],
+    [null, "0"],
+  ]) {
+    installGlobals();
+    const { content } = buildPopover({ itemName: "Lil' Bitey", quality: 5, effectLine: "Jellyfish Field", particle: 281, elevated });
+    global.document = makeDocument([content]);
+
+    addMarketplaceButton();
+    await flush();
+
+    const url = new URL(getMarketplaceButton(content).getAttribute("href"));
+    assert.equal(url.searchParams.get("sstrange"), expected);
+    assert.equal(url.searchParams.get("squality[]"), "5");
+  }
+});
+
+test("leaves sfestivized out: the popover never shows whether an item is Festivized", async () => {
+  installGlobals();
+  const { content } = buildPopover({ itemName: "Rocket Launcher", quality: 11 });
+  global.document = makeDocument([content]);
+  addMarketplaceButton();
+  await flush();
+  const url = new URL(getMarketplaceButton(content).getAttribute("href"), "https://marketplace.tf/");
+  assert.equal(url.searchParams.has("sfestivized"), false);
 });
 
 test("builds the marketplace.tf href from the classifieds anchor's own item/quality/craftable/australium/killstreak_tier params", async () => {

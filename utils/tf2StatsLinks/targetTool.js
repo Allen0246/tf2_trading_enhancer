@@ -3,8 +3,7 @@
 index.js for this folder's overview).
 */
 
-import { getItemDefindex } from "../tf2Schema.js";
-import { stripCraftabilityAndArticle, baseBpUrl, baseNextBpUrl } from "./common.js";
+import { stripCraftabilityAndArticle } from "./common.js";
 
 // Target-item tools: backpack.tf's canonical item name is the tool itself
 // (e.g. "Strangifier"), with the specific item it targets (e.g. "Ghastlier
@@ -98,30 +97,3 @@ export function buildTargetToolFullName(itemName, targetItemName) {
   return itemName === "Strangifier" ? `${targetItemName} Strangifier` : `${targetItemName} Strangifier ${itemName}`;
 }
 
-/**
- * Build a backpack.tf stats URL for a target-item tool (e.g. a Strangifier),
- * looking up the target item's defindex from the TF2 schema.
- *
- * Always links the tool's plain Unique stats page: a Strangifier targets a
- * base item, never a specific Unusual effect. A Strangifier Chemistry Set's
- * stats URL is built the same way but has not been confirmed live.
- *
- * @param {{targetName: string, baseItemName: string, isNonCraftable: boolean}} match
- * @param {boolean} useNext - true → use next.backpack.tf, false → use backpack.tf
- * @returns {Promise<string|null>} URL, or null if the target item's defindex couldn't be resolved
- */
-export async function createBpStatsLinkTargetTool(match, useNext = false) {
-  const defindex = await getItemDefindex(match.targetName);
-
-  if (defindex == null) {
-    console.log(
-      `[TF2 Trading Enhancer] Could not resolve defindex for "${match.targetName}" (configure a Steam Web API key in the popup settings)`
-    );
-    return null;
-  }
-
-  const base = useNext ? baseNextBpUrl : baseBpUrl;
-  const craftability = match.isNonCraftable ? "Non-Craftable" : "Craftable";
-
-  return `${base}/Unique/${encodeURIComponent(match.baseItemName)}/Tradable/${craftability}/${defindex}`;
-}

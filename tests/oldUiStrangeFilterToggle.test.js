@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { strangeFilterToggle } from "../backpack.tf/oldUI/strangeFilterToggle/content.js";
-import { spellFilterToggle } from "../backpack.tf/oldUI/spellFilterToggle/content.js";
+import { strangeFilterToggle } from "../backpack.tf/classicUI/strangeFilterToggle/content.js";
+import { spellFilterToggle } from "../backpack.tf/classicUI/spellFilterToggle/content.js";
 
 // Minimal hand-rolled fakes, mirroring tests/oldUiSpellFilterToggle.test.js's
 // own fixtures - see that file's header note on why this repo hand-rolls
 // rather than pulling in jsdom, and on why this file's own fake `document`
-// only needs to satisfy ../backpack.tf/oldUI/classifiedsControlsRow.js's own
+// only needs to satisfy ../backpack.tf/classicUI/classifiedsControlsRow.js's own
 // requirements (the row's own fallback chain is covered by
 // tests/classifiedsControlsRow.test.js). Item/listing shapes below mirror
 // the real markup confirmed live against backpack.tf/classifieds

@@ -19,11 +19,24 @@ function fakeGenericElement() {
   let text = "";
   let removed = false;
   const children = [];
+  const attributes = {};
   const el = {
     id: "",
     type: null,
     className: "",
     style: {},
+    classList: {
+      contains: (cls) => el.className.split(/\s+/).includes(cls),
+      toggle: (cls, force) => {
+        const classes = el.className.split(/\s+/).filter((c) => c && c !== cls);
+        if (force) classes.push(cls);
+        el.className = classes.join(" ");
+      },
+    },
+    setAttribute: (name, value) => {
+      attributes[name] = String(value);
+    },
+    getAttribute: (name) => attributes[name] ?? null,
     get textContent() {
       return text;
     },
@@ -127,9 +140,27 @@ function fakePanel({ tierOptions = {}, ksTierCategory = null, hasAnyOption = tru
   };
 }
 
-function fakeTraitFilter(panel, domCtl) {
+
+// The column's own label in the filter bar: one chip per ticked option
+// (".special-attribute__name"), or a placeholder when none is ticked
+// (confirmed-live shape, see ../backpack.tf/nextUI/shared/traitFilterPanel.js).
+function fakeColumnLabel(options) {
+  const ticked = () => Object.entries(options).filter(([, li]) => li.isChecked()).map(([name]) => name);
   return {
-    querySelector: (selector) => (selector === ".p-multiselect-trigger" ? { click: () => domCtl.setOpenPanel(panel) } : null),
+    classList: { contains: (cls) => cls === "p-placeholder" && ticked().length === 0 },
+    querySelectorAll: (selector) => (selector === ".special-attribute__name" ? ticked().map((name) => ({ textContent: `\n    ${name}\n  ` })) : []),
+  };
+}
+
+// options: the column's {name: fakeLi}, so its label shows what's ticked.
+function fakeTraitFilter(panel, domCtl, options = {}) {
+  const label = fakeColumnLabel(options);
+  return {
+    querySelector: (selector) => {
+      if (selector === ".p-multiselect-trigger") return { click: () => domCtl.setOpenPanel(panel) };
+      if (selector === ".p-multiselect-label") return label;
+      return null;
+    },
   };
 }
 
@@ -424,4 +455,85 @@ test("gives up quietly (no throw) when neither an existing Killstreak-Tiers trai
 
   killstreakTierFilter();
   await assert.doesNotReject(() => Promise.resolve(findTierButton(leftContent, "None")._click()));
+});
+
+// --- Like the live site: a click is applied a moment later -------------------
+// next.backpack.tf applies a filter change shortly after the click, working
+// from the selection as it stood then. Two tier clicks in a row (untick the
+// old tier, tick the new one) left BOTH ticked, reported live 2026-12-13:
+// the second click still saw the old tier. This column model reproduces that.
+function slowSiteColumn(initiallyTicked, delayMs = 30) {
+  let applied = new Set(initiallyTicked);
+  const options = {};
+  for (const label of ["None", "Standard", "Specialized", "Professional"]) {
+    options[label] = {
+      getAttribute: (name) => (name === "aria-selected" && applied.has(label) ? "true" : null),
+      querySelector: (selector) => (selector === ".item-trait__name" ? {} : null),
+      click() {
+        // Worked out from the selection as it is now, applied later.
+        const next = new Set(applied);
+        if (next.has(label)) next.delete(label);
+        else next.add(label);
+        setTimeout(() => {
+          applied = next;
+        }, delayMs);
+      },
+      isChecked: () => applied.has(label),
+    };
+  }
+  return { options, ticked: () => [...applied].sort() };
+}
+
+function pageWithTierColumn(column) {
+  const referenceButton = { className: "btn btn-outline-brand btn-sm" };
+  const leftContent = fakeLeftContent(referenceButton);
+  const domCtl = setupDom({ leftContents: [leftContent], href: "https://next.backpack.tf/classifieds" });
+  const panel = fakePanel({ tierOptions: column.options }, domCtl);
+  const traitFilter = fakeTraitFilter(panel, domCtl, column.options);
+  global.document.querySelectorAll = (selector) => {
+    if (selector === ".p-paginator-left-content") return [leftContent];
+    if (selector === ".trait-filter") return [traitFilter];
+    return [];
+  };
+  killstreakTierFilter();
+  return leftContent;
+}
+
+test("REGRESSION: switching tier on a site that applies clicks a moment later leaves only the new tier ticked", async () => {
+  const column = slowSiteColumn(["Specialized"]);
+  const leftContent = pageWithTierColumn(column);
+
+  await findTierButton(leftContent, "Professional")._click();
+  await new Promise((resolve) => setTimeout(resolve, 80)); // anything still pending lands
+
+  assert.deepEqual(column.ticked(), ["Professional"]);
+});
+
+test("the button of the tier the page filters on is shown active, and follows a tier set through the site's own dropdown", async () => {
+  const column = slowSiteColumn(["Specialized"], 0);
+  const leftContent = pageWithTierColumn(column);
+  const pressed = () =>
+    ["None", "Standard", "Specialized", "Professional"].filter((label) => findTierButton(leftContent, label).classList.contains("active"));
+
+  assert.deepEqual(pressed(), ["Specialized"]);
+  assert.equal(findTierButton(leftContent, "Specialized").getAttribute("aria-pressed"), "true");
+
+  // Changed in the site's own dropdown, not with our buttons (a person's
+  // clicks, far apart enough for each to apply).
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  column.options.Specialized.click();
+  await settle();
+  column.options.Standard.click();
+  await settle();
+  FakeMutationObserver.instances[0].cb();
+
+  assert.deepEqual(pressed(), ["Standard"]);
+  assert.equal(findTierButton(leftContent, "Specialized").getAttribute("aria-pressed"), "false");
+});
+
+test("no tier filter applied: no tier button is shown active", () => {
+  const leftContent = pageWithTierColumn(slowSiteColumn([]));
+  for (const label of ["None", "Standard", "Specialized", "Professional"]) {
+    assert.equal(findTierButton(leftContent, label).classList.contains("active"), false, label);
+  }
 });

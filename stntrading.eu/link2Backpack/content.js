@@ -11,6 +11,7 @@ import { getCanonicalItemName, hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import {
   applyApiKeyHint,
+  applyEffectUnknownHint,
   applyLoadingState,
   fillPricedbSlot,
   POSTS_TF_KEY_HINT_TITLE,
@@ -19,14 +20,12 @@ import {
 } from "../../utils/linkButtonStates.js";
 import {
   resolveStatsAndClassifieds,
-  createSteamMarketLink,
   ITEMS_CRAFTABILITY,
-  isUnusualEffectIdUnresolved,
-  isPostsTfUnresolved,
-  buildTargetToolFullName,
-  buildPricedbSearchName,
-  buildGladiatorHref,
+  stripQualityPrefix,
 } from "../../utils/tf2StatsLinks/index.js";
+import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, needsKeyFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
+import { ITEM_KINDS } from "../../utils/tf2StatsLinks/itemIdentity.js";
 
 // Reactivity state (see link2Backpack's own note near where these are used
 // below) - module-scoped rather than per-call, since the whole point is to
@@ -118,9 +117,9 @@ export async function link2Backpack() {
   // scrap.tf/itemLinks/content.js's own item card already establishes.
   // steamApiKey unlocks resolveStatsAndClassifieds' schema lookups generally
   // (Kits/Strangifiers/etc, not just Unusuals) and the exact effect id
-  // bp.tf/next.bp.tf need (see unusualEffectIdUnresolved below). Simplest
-  // correct option given how much of this function's own output can change
-  // from that key (the pricedb.io query, the resolved effect id) is to just
+  // bp.tf/next.bp.tf need. Simplest correct option given how much of this
+  // function's own output can change from that key (the pricedb.io query,
+  // the resolved effect id) is to just
   // remove the previous wrapper and re-run the whole function fresh, rather
   // than trying to surgically patch just the affected piece.
   //
@@ -154,61 +153,60 @@ export async function link2Backpack() {
   // isn't found for some reason) - resolveStatsAndClassifieds already treats a
   // null knownEffectName as "nothing known", same as omitting it entirely.
   const knownEffectName = findKnownUnusualEffectName();
-  const statsResult = await resolveStatsAndClassifieds(itemName, { knownEffectName });
-  const {
-    bpStatsHref,
-    nextBpStatsHref,
-    classifiedsHref,
-    nextClassifiedsHref,
-    statsUnresolved,
-    classifiedsFilters,
-    marketplaceHref,
-    postsTfHref,
-  } = statsResult;
+  // stntrading.eu's titles keep an item's "The" ("The Team Captain",
+  // confirmed live).
+  const statsResult = await resolveStatsAndClassifieds(itemName, { knownEffectName, shownName: itemName });
+  // The page shows no sheen or killstreaker, so the classifieds searches
+  // have none to filter by.
+  const statsLinks = linksFor(statsResult.itemIdentity);
+  const bpStatsHref = hrefFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS);
+  const nextBpStatsHref = hrefFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS);
 
-  // "{Effect Name} {Item Name}" for an Unusual, no "Unusual" word (see
-  // buildPricedbSearchName). Has to run after
+  // The item's community name ("{Effect Name} {Item Name}" for an Unusual,
+  // no "Unusual" word) from the link catalogue. Has to run after
   // resolveStatsAndClassifieds, since an Unusual's query isn't known before
   // its effect name is resolved. See #56.
-  const pricedbQueryName = buildPricedbSearchName(itemName, classifiedsFilters);
+  const pricedbQueryName = searchNameFor(linksFor(statsResult.itemIdentity), DESTINATIONS.PRICEDB);
   const hasKey = await hasSteamApiKey();
 
-  // bp.tf/next.bp.tf's own stats AND classifieds links both need the exact
-  // numeric effect id to point at the SPECIFIC effect this item actually
-  // has - see isUnusualEffectIdUnresolved's own note (utils/tf2StatsLinks/
-  // index.js) for the full reasoning; shared with
-  // steamcommunity.com/itemQuickLinks/content.js's own identical check.
-  const unusualEffectIdUnresolved = isUnusualEffectIdUnresolved(classifiedsFilters);
+  // An Unusual whose effect number isn't known keeps its stats and
+  // classifieds links, each searching every effect and marked with the "!".
 
   // Links that only a missing Steam Web API key blocks get the key hint
   // (utils/linkButtonStates.js): one stats/classifieds prompt where the
   // stats rows would be (it also covers posts.tf), or posts.tf's own. With
   // a key saved, an unresolved link is just left out, since a key wouldn't
-  // help.
-  const statsNeedKey = (statsUnresolved || unusualEffectIdUnresolved) && !hasKey;
+  // help. Both stats pages need the same lookup, so either one's state
+  // stands for both.
+  const statsNeedKey = needsKeyFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS) && !hasKey;
   if (statsNeedKey) nextRow.appendChild(createKeyHintButton(STATS_KEY_HINT_LABEL, STATS_KEY_HINT_TITLE));
 
   // createStatsButtonGroup handles a missing statsHref on its own (renders
-  // a standalone "classifieds" button instead of a paired icon) - no item
-  // type currently resolves classifieds without stats, but the fallback
-  // keeps such a case from rendering a bare, unlabeled icon.
-  if ((nextBpStatsHref || nextClassifiedsHref) && !unusualEffectIdUnresolved) {
-    nextRow.appendChild(createStatsButtonGroup("next.bp.tf", nextBpStatsHref, nextClassifiedsHref));
-  }
-
-  if ((bpStatsHref || classifiedsHref) && !unusualEffectIdUnresolved) {
-    bpRow.appendChild(createStatsButtonGroup("bp.tf", bpStatsHref, classifiedsHref));
+  // a standalone "classifieds" button instead of a paired icon), the case
+  // of a basic Killstreak Fabricator, which has no stats page.
+  for (const [row, site, statsDestination, classifiedsDestination] of [
+    [nextRow, "next.bp.tf", DESTINATIONS.NEXT_BACKPACK_TF_STATS, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS],
+    [bpRow, "bp.tf", DESTINATIONS.BACKPACK_TF_STATS, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS],
+  ]) {
+    const statsHref = hrefFor(statsLinks, statsDestination);
+    const classifiedsHref = hrefFor(statsLinks, classifiedsDestination);
+    if (!statsHref && !classifiedsHref) continue;
+    row.appendChild(
+      createStatsButtonGroup(site, statsHref, classifiedsHref, {
+        statsEffectUnknown: effectUnknownFor(statsLinks, statsDestination),
+        classifiedsEffectUnknown: effectUnknownFor(statsLinks, classifiedsDestination),
+      })
+    );
   }
 
   // gladiator.tf/pricedb.io/posts.tf, in their own row - gladiator.tf always
-  // resolves (buildGladiatorHref is synchronous, given only a name),
+  // resolves (the link catalogue builds it from the name alone),
   // pricedb.io/posts.tf are only appended when they actually resolved to
   // something (no "broken link" placeholder), same as every other optional
-  // entry here. gladiator.tf names an Unusual "{Effect} {Item}" like
-  // pricedb.io, so it searches the same pricedbQueryName, not stntrading.eu's
-  // "Unusual {Effect} {Item}" title.
+  // entry here. gladiator.tf searches the same community name as
+  // pricedb.io, not stntrading.eu's "Unusual {Effect} {Item}" title.
   const linkGladiator = createLinkButton("gladiator.tf", { compact: true });
-  linkGladiator.href = buildGladiatorHref(pricedbQueryName);
+  linkGladiator.href = hrefFor(linksFor(statsResult.itemIdentity), DESTINATIONS.GLADIATOR);
   communityRow.appendChild(linkGladiator);
 
   // pricedb.io's own lookup (up to a few requests) doesn't hold every
@@ -219,26 +217,32 @@ export async function link2Backpack() {
   applyLoadingState(pricedbSlot);
   communityRow.appendChild(pricedbSlot);
 
-  // See isPostsTfUnresolved's own note (utils/tf2StatsLinks/index.js) for the
-  // full reasoning - shared with steamcommunity.com/itemQuickLinks/content.js's
-  // own identical check now.
-  const postsTfUnresolved = isPostsTfUnresolved(classifiedsFilters, postsTfHref);
+  // posts.tf from the link catalogue: the link, or the key hint when the
+  // catalogue says it needs a key and none is saved.
+  const postsTfLinks = linksFor(statsResult.itemIdentity);
+  const postsTfHref = hrefFor(postsTfLinks, DESTINATIONS.POSTS_TF);
   if (postsTfHref) {
     const linkPostsTf = createLinkButton("posts.tf", { compact: true });
     linkPostsTf.href = postsTfHref;
+    applyEffectUnknownHint(linkPostsTf, effectUnknownFor(postsTfLinks, DESTINATIONS.POSTS_TF), { iconColor: "currentColor" });
     communityRow.appendChild(linkPostsTf);
-  } else if (postsTfUnresolved && !hasKey && !statsNeedKey) {
+  } else if (needsKeyFor(postsTfLinks, DESTINATIONS.POSTS_TF) && !hasKey && !statsNeedKey) {
     communityRow.appendChild(createKeyHintButton("posts.tf", POSTS_TF_KEY_HINT_TITLE));
   }
 
   // marketplace.tf/mannco.store share the row below that.
+  const sheenKillstreakerFilter = await isSheenKillstreakerFilterEnabled();
+  const marketplaceLinks = linksFor(statsResult.itemIdentity, { sheenKillstreakerFilter });
+  const marketplaceHref = hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE);
   if (marketplaceHref) {
     const linkMarketplace = createLinkButton("marketplace.tf", { compact: true });
     linkMarketplace.href = marketplaceHref;
+    // The yellow button takes a "!" in its own text color, as its key hint does.
+    applyEffectUnknownHint(linkMarketplace, effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE), { iconColor: "currentColor" });
     marketRow.appendChild(linkMarketplace);
   }
 
-  const mannStoreHref = buildMannStoreHref(classifiedsFilters, { knownEffectName: classifiedsFilters?.effectName });
+  const mannStoreHref = hrefFor(linksFor(statsResult.itemIdentity, { sheenKillstreakerFilter }), DESTINATIONS.MANNCO_STORE);
   if (mannStoreHref) {
     const linkMannStore = createLinkButton("mannco.store", { compact: true });
     linkMannStore.href = mannStoreHref;
@@ -247,7 +251,7 @@ export async function link2Backpack() {
 
   // Steam Market alone on its own final row.
   const linkSteamMarket = createLinkButton("Steam Market");
-  linkSteamMarket.href = createSteamMarketLink(itemName, classifiedsFilters);
+  linkSteamMarket.href = hrefFor(linksFor(statsResult.itemIdentity, { sheenKillstreakerFilter }), DESTINATIONS.STEAM_MARKET);
   steamMarketRow.appendChild(linkSteamMarket);
 
   if (nextRow.childElementCount > 0) linkGroup.appendChild(nextRow);
@@ -438,68 +442,13 @@ function createStateButton() {
   return button;
 }
 
+// The default amber key vanishes on the site's yellow (btn-warning) button,
+// and the default dimming turns that yellow a muddy olive: the key takes the
+// button's own dark text color instead, with only a light dim.
 function createKeyHintButton(label, title) {
   const button = createStateButton();
-  applyApiKeyHint(button, { label, title });
+  applyApiKeyHint(button, { label, title, iconColor: "currentColor", opacity: "0.85" });
   return button;
-}
-
-// Same param table backpack.tf/nextUI/addMannStoreButton/content.js's own
-// KILLSTREAK_PARAM_BY_TIER documents (confirmed live).
-const MANNSTORE_KILLSTREAK_PARAM_BY_TIER = {
-  0: "No",
-  1: "Killstreak",
-  2: "Specialized Killstreak",
-  3: "Professional Killstreak",
-};
-
-/**
- * mannco.store's own filtered-search query params - same shapes
- * backpack.tf/nextUI/addMannStoreButton/content.js's own buildMannStoreParams
- * documents (confirmed live), sourced from resolveStatsAndClassifieds' own
- * resolved classifiedsFilters. Duplicated here (and in
- * steamcommunity.com/shared/quickLinkButtons.js's own near-identical twin)
- * rather than imported from one shared spot - web_accessible_resources scopes
- * steamcommunity.com/** to steamcommunity.com itself, so a stntrading.eu
- * content script can't reach it at all.
- *
- * Returns null for the item-type shapes this hasn't been built for yet
- * (killstreakKit/fabricatorKit/warPaintTool) - same scope gap every other
- * mannco.store button port in this codebase already has. A target-item tool
- * (filters.targetItemName set) gets its own much simpler bare-search shape
- * instead - see buildTargetToolFullName.
- */
-function buildMannStoreHref(filters, { knownEffectName } = {}) {
-  if (!filters || filters.killstreakKit || filters.fabricatorKit || filters.warPaintTool) {
-    return null;
-  }
-
-  // A target tool searches by its full name alone (see #58).
-  if (filters.targetItemName) {
-    const params = new URLSearchParams({ search: buildTargetToolFullName(filters.itemName, filters.targetItemName) });
-    return `https://mannco.store/tf2?${params.toString()}`;
-  }
-
-  const decorated = filters.decoratedWeapon;
-  const itemName = decorated ? decorated.weaponName : filters.itemName;
-  // Checks isUnusual first (a Decorated Weapon can genuinely be Unusual, with
-  // Strange just an add-on tracking descriptor) - same fix applied to this
-  // function's own twin in steamcommunity.com/shared/quickLinkButtons.js. See #59.
-  const qualityName = decorated ? (decorated.isUnusual ? "Unusual" : decorated.isStrange ? "Strange" : "Unique") : filters.quality;
-  const killstreakTier = (decorated ? decorated.killstreakTier : filters.killstreakTier) ?? 0;
-  const isFestivized = decorated ? false : !!filters.isFestivized;
-  const isAustralium = decorated ? false : !!filters.isAustralium;
-  const knownSkinName = decorated ? decorated.skinName : null;
-
-  const params = new URLSearchParams();
-  params.set("search", !knownSkinName && isAustralium ? `Australium ${itemName}` : itemName);
-  if (qualityName) params.set("quality", qualityName);
-  params.set("festivized", isFestivized ? "Festivized" : "No festivized");
-  params.set("killstreak", MANNSTORE_KILLSTREAK_PARAM_BY_TIER[killstreakTier] ?? "No");
-  params.set("warpaints", knownSkinName || "No WarPaints");
-  if (knownEffectName) params.set("effect", knownEffectName);
-
-  return `https://mannco.store/tf2?${params.toString()}`;
 }
 
 /**
@@ -546,16 +495,16 @@ function createDisabledLinkButton(text, { compact = false } = {}) {
  * Pairs a "{site} stats" button with a compact classifieds-search icon
  * button, the same paired layout scrap.tf's own item card uses (see
  * scrap.tf/itemLinks/itemCard.js) instead of giving classifieds its own full labeled
- * button. classifiedsHref may be null (e.g. an Unusual whose effect couldn't
- * be resolved without a Steam Web API key) - in that case only the stats
- * button is included. statsHref may ALSO be null (nothing currently produces
- * that combination, but it's supported) - in that case classifieds gets its
- * own full "{site} classifieds" button instead of a bare icon, since
- * standalone it needs a label to make sense on its own.
+ * button. classifiedsHref may be null - in that case only the stats button
+ * is included. statsHref may ALSO be null (a basic Killstreak Fabricator) -
+ * in that case classifieds gets its own full "{site} classifieds" button
+ * instead of a bare icon, since standalone it needs a label to make sense on
+ * its own. Each button gets the "!" when its search shows every Unusual
+ * effect.
  *
  * @param {string} site - e.g. "bp.tf" or "next.bp.tf"
  */
-function createStatsButtonGroup(site, statsHref, classifiedsHref) {
+function createStatsButtonGroup(site, statsHref, classifiedsHref, { statsEffectUnknown = false, classifiedsEffectUnknown = false } = {}) {
   const group = document.createElement("div");
   group.style.display = "flex";
   group.style.gap = "6px";
@@ -563,17 +512,20 @@ function createStatsButtonGroup(site, statsHref, classifiedsHref) {
   if (statsHref) {
     const statsBtn = createLinkButton(`${site} stats`);
     statsBtn.href = statsHref;
+    applyEffectUnknownHint(statsBtn, statsEffectUnknown, { iconColor: "currentColor" });
     group.appendChild(statsBtn);
 
     if (classifiedsHref) {
       const classifiedsBtn = createLinkButton("📰");
       classifiedsBtn.title = "Browse classifieds listings";
       classifiedsBtn.href = classifiedsHref;
+      applyEffectUnknownHint(classifiedsBtn, classifiedsEffectUnknown, { iconColor: "currentColor" });
       group.appendChild(classifiedsBtn);
     }
   } else if (classifiedsHref) {
     const classifiedsBtn = createLinkButton(`${site} classifieds`);
     classifiedsBtn.href = classifiedsHref;
+    applyEffectUnknownHint(classifiedsBtn, classifiedsEffectUnknown, { iconColor: "currentColor" });
     group.appendChild(classifiedsBtn);
   }
 

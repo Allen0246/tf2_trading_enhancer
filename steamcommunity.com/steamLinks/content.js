@@ -8,34 +8,11 @@ handful of profile subpages listed in EXCLUDED_PROFILE_SUBPATHS where either
 .profile_header_actions doesn't exist or already means something else.
 */
 import { getSteamId64FromPage } from "../../utils/steamId.js";
+import { PROFILE_LINKS } from "../../utils/profileLinks.js";
 
-const linksInfo = [
-  {
-    label: "next.bp.tf",
-    href: (id) => `https://next.backpack.tf/profiles/${id}`,
-    classes: ["btn_profile_action", "btn_medium"],
-  },
-  {
-    label: "bp.tf",
-    href: (id) => `https://backpack.tf/profiles/${id}`,
-    classes: ["btn_profile_action", "btn_medium"],
-  },
-  {
-    label: "posts.tf",
-    href: (id) => `https://posts.tf/users/${id}`,
-    classes: ["btn_profile_action", "btn_medium"],
-  },
-  {
-    label: "rep.tf",
-    href: (id) => `https://rep.tf/${id}`,
-    classes: ["btn_profile_action", "btn_medium"],
-  },
-  {
-    label: "steamdb.info",
-    href: (id) => `https://steamdb.info/calculator/${id}`,
-    classes: ["btn_profile_action", "btn_medium"],
-  },
-];
+// The links' own row, also how a second run on the same page knows they're
+// already there.
+const LINK_ROW_CLASS = "tf2te-profile-links";
 
 /*
 Banner states: neutral while the check runs; amber ("warning") when it
@@ -252,46 +229,52 @@ export function isExcludedProfileSubpath(pathname) {
 }
 
 /*
-@description: Appends each of linksInfo directly into .profile_header_actions
-- confirmed live that this same container exists on other people's profiles
-too (wrapping their "Message"/"More..." buttons), not just your own (wrapping
-"Edit Profile"), so there's no need to special-case "own vs. other profile"
-at all - one insertion point, same visible inline-button styling, either way
-(rather than burying them in another profile's "More..." dropdown).
+@description: The profile links as one row of Steam's own profile buttons
+(btn_profile_action), each opening the site in a new tab.
+
+Its own full-width line under Steam's buttons (Message / More... / Edit
+Profile): flex-basis 100% breaks the line when Steam lays the header out as a
+flex row, width 100% when it doesn't. Inside, the buttons keep the spacing
+Steam gives its own ones (gap: inherit takes the header's gap, if any).
+*/
+function buildProfileLinkRow(steamid64) {
+  const row = document.createElement("div");
+  row.className = LINK_ROW_CLASS;
+  row.style.cssText = "flex-basis: 100%; width: 100%; display: flex; flex-wrap: wrap; gap: inherit;";
+
+  for (const { label, url } of PROFILE_LINKS) {
+    const button = document.createElement("a");
+    button.href = url(steamid64);
+    button.target = "_blank";
+    button.rel = "noopener noreferrer";
+    button.classList.add("btn_profile_action", "btn_medium");
+    const text = document.createElement("span");
+    text.textContent = label;
+    button.appendChild(text);
+    row.appendChild(button);
+  }
+  return row;
+}
+
+/*
+@description: Adds the profile links and the Rep.TF ban check under the
+profile's header buttons. .profile_header_actions holds those buttons on
+every profile, your own ("Edit Profile") and other people's ("Message",
+"More..."), confirmed live, so there's one place to add them either way.
+Added once: a second run on the same page leaves the page as it is.
 */
 export function steamLinks() {
   const { pathname } = new URL(window.location.href);
   if (isExcludedProfileSubpath(pathname)) return;
 
-  const locationButtons = document.getElementsByClassName("profile_header_actions")[0];
-  if (!locationButtons) return;
+  const header = document.getElementsByClassName("profile_header_actions")[0];
+  if (!header) return;
+  if (Array.from(header.children).some((child) => child.classList?.contains(LINK_ROW_CLASS))) return;
 
+  // No links without the account's id: they'd all point nowhere.
   const steamid64 = getSteamId64FromPage();
-  if (!steamid64) return; // couldn't extract the id from the page - don't insert dead links
+  if (!steamid64) return;
 
-  // Forces these links onto their own row below Steam's native buttons
-  // (Message/More.../Edit Profile), regardless of whether
-  // .profile_header_actions lays its children out as a flex row
-  // (flex-basis: 100% triggers a wrap) or plain inline/block flow (a
-  // block-level, full-width element always starts its own line) - covers
-  // both without needing to know which one Steam's own CSS actually uses.
-  const rowBreak = document.createElement("div");
-  rowBreak.style.cssText = "flex-basis: 100%; width: 100%; height: 0; display: block;";
-  locationButtons.appendChild(rowBreak);
-
-  linksInfo.forEach(({ label, href, classes }) => {
-    const link = document.createElement("a");
-    link.href = href(steamid64);
-    link.target = "_blank";
-    link.rel = "noopener noreferrer"; // safety for new tabs
-    link.classList.add(...classes);
-
-    const span = document.createElement("span");
-    span.textContent = label;
-
-    link.appendChild(span);
-    locationButtons.appendChild(link);
-  });
-
-  showRepCheckStatus(locationButtons, steamid64);
+  header.appendChild(buildProfileLinkRow(steamid64));
+  showRepCheckStatus(header, steamid64);
 }

@@ -5,7 +5,7 @@ folder's overview).
 
 import { getEffectNameToIdMap } from "../tf2Schema.js";
 import { getUnusualEffectNameById } from "../unusualEffectIds.js";
-import { stripCraftabilityPrefix, stripArticlePrefix, escapeRegExp, baseBpUrl, baseNextBpUrl } from "./common.js";
+import { stripCraftabilityPrefix, stripArticlePrefix, escapeRegExp } from "./common.js";
 
 /*
 @description: A case-insensitive pattern matching effectName only as whole
@@ -23,8 +23,8 @@ function wholeWordEffectPattern(effectName) {
  * Finds the Unusual effect embedded in a raw item name (e.g. "Unusual Team
  * Captain" wearing "Burning Flames") and returns its resolved id (if any)
  * plus the name with "Unusual " and the effect name (if found) stripped out.
- * Shared by createBpStatsLinkUnusual and index.js's resolveClassifiedsFilters,
- * so effect resolution only has one implementation.
+ * Used by index.js's resolveClassifiedsFilters (and through it the item
+ * identity), so effect resolution only has one implementation.
  *
  * A handful of real items are Unusual-quality with no particle effect at all
  * (e.g. "Unusual Horseless Headless Horsemann's Headtaker") - confirmed live:
@@ -143,24 +143,3 @@ export async function resolveUnusualEffect(itemNameRaw, knownEffectName = null, 
   };
 }
 
-/**
- * Build a backpack.tf stats URL for an Unusual item. No trailing effect-id
- * path segment when the item has no effect at all (see resolveUnusualEffect)
- * - confirmed live: .../Unusual/Horseless Headless Horsemann's Headtaker/
- * Tradable/Craftable, no extra segment, for one of those.
- *
- * @param {string} itemNameRaw - e.g., "Unusual Team Captain"
- * @param {boolean} useNext - true → use next.backpack.tf, false → use backpack.tf
- * @param {?string} knownEffectName - see resolveUnusualEffect's own note
- * @param {?number} knownEffectId - see resolveUnusualEffect's own note
- * @returns {Promise<string|null>} URL, or null if resolveUnusualEffect returned null
- */
-export async function createBpStatsLinkUnusual(itemNameRaw, useNext = false, knownEffectName = null, knownEffectId = null) {
-  const resolved = await resolveUnusualEffect(itemNameRaw, knownEffectName, knownEffectId);
-  if (!resolved) return null;
-
-  const base = useNext ? baseNextBpUrl : baseBpUrl;
-  const effectSuffix = resolved.effectId ? `/${resolved.effectId}` : "";
-  const craftability = resolved.isNonCraftable ? "Non-Craftable" : "Craftable";
-  return `${base}/Unusual/${encodeURIComponent(resolved.baseName)}/Tradable/${craftability}${effectSuffix}`;
-}

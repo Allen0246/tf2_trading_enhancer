@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyItemName } from "../backpack.tf/oldUI/copyItemName/content.js";
+import { copyItemName } from "../backpack.tf/classicUI/copyItemName/content.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why
 // this repo hand-rolls rather than pulling in jsdom).

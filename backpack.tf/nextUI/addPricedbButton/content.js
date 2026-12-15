@@ -116,7 +116,7 @@ function buildPricedbButton(referenceButton) {
   // Rendered flush against the gladiator.tf button with no gap at all -
   // always inserted right after it (see addPricedbButtonTo's own
   // insertAdjacentElement call below), so a fixed margin here is enough,
-  // unlike ../../oldUI/linkButtonsRow.js's own dynamic version (that row's
+  // unlike ../../classicUI/linkButtonsRow.js's own dynamic version (that row's
   // button order isn't fixed the same way). No marginTop/marginBottom here -
   // the row (../shared/tooltipButtonRow.js) owns the vertical margin (see
   // its note on why: margin-collapsing risk between the two).

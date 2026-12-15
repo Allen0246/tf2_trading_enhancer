@@ -10,8 +10,6 @@ import {
   stripCraftabilityAndArticle,
   stripQualityPrefix,
   stripCraftabilityQualityAndArticle,
-  buildClassicTargetClassifiedsLink,
-  buildNextTargetClassifiedsLink,
   base64EncodeUtf8,
 } from "../utils/tf2StatsLinks/common.js";
 
@@ -150,39 +148,6 @@ test("KILLSTREAK_TIER_BY_WORD has no Basic entry - callers rely on their own `??
   assert.equal(KILLSTREAK_TIER_BY_WORD.Professional, 3);
   assert.equal(KILLSTREAK_TIER_BY_WORD.Specialized, 2);
   assert.equal(KILLSTREAK_TIER_BY_WORD.Basic, undefined);
-});
-
-test("buildClassicTargetClassifiedsLink builds a classic backpack.tf target search with sheen/killstreaker omitted by default", () => {
-  const url = new URL(buildClassicTargetClassifiedsLink("Righteous Bison", 3, "-1"));
-  assert.equal(url.origin + url.pathname, "https://backpack.tf/classifieds");
-  assert.equal(url.searchParams.get("item"), "Righteous Bison");
-  assert.equal(url.searchParams.get("killstreak_tier"), "3");
-  assert.equal(url.searchParams.get("craftable"), "-1");
-  assert.equal(url.searchParams.get("item_type"), "target");
-  assert.equal(url.searchParams.has("sheen"), false);
-  assert.equal(url.searchParams.has("killstreaker"), false);
-});
-
-test("buildClassicTargetClassifiedsLink includes sheen/killstreaker only when given", () => {
-  const url = new URL(buildClassicTargetClassifiedsLink("Righteous Bison", 3, "-1", 6, 2007));
-  assert.equal(url.searchParams.get("sheen"), "6");
-  assert.equal(url.searchParams.get("killstreaker"), "2007");
-});
-
-test("buildNextTargetClassifiedsLink builds a next.backpack.tf target search by tool name + targetItem", () => {
-  const url = new URL(buildNextTargetClassifiedsLink("Kit", "Righteous Bison", 2));
-  assert.equal(url.origin + url.pathname, "https://next.backpack.tf/classifieds");
-  assert.equal(url.searchParams.get("itemName"), "Kit");
-  assert.equal(url.searchParams.get("targetItem"), "Righteous Bison");
-  assert.equal(url.searchParams.get("killstreakTier"), "2");
-  assert.equal(url.searchParams.get("sheen"), null);
-  assert.equal(url.searchParams.get("killstreaker"), null);
-});
-
-test("buildNextTargetClassifiedsLink includes sheen/killstreaker only when given", () => {
-  const url = new URL(buildNextTargetClassifiedsLink("Kit", "Righteous Bison", 3, 6, 2007));
-  assert.equal(url.searchParams.get("sheen"), "6");
-  assert.equal(url.searchParams.get("killstreaker"), "2007");
 });
 
 test("base64EncodeUtf8 matches plain btoa for ASCII text", () => {

@@ -9,10 +9,10 @@ panel is open at a time, and clicking outside closes it.
 The table's rows are plain <td> text with no hoverable item element
 (no data-defindex/data-content), so itemShape.js/links.js cannot be used.
 Instead the cleaned-up name goes through utils/tf2StatsLinks/index.js's
-resolveStatsAndClassifieds/createSteamMarketLink (the plain-name pipeline
+resolveStatsAndClassifieds (the plain-name pipeline
 steamcommunity.com/itemQuickLinks and stntrading.eu/link2Backpack use, which
-also builds the gladiator.tf link), plus small local mannco.store/
-stntrading.eu builders.
+also builds the gladiator.tf link) and the link catalogue for mannco.store,
+stntrading.eu and Steam Market.
 
 pricedb.io needs its own per-item search, so its slot shows the shared
 loading state (label + spinner) until the lookup settles (withPricedbPlaceholder/withPricedbResult). A 429
@@ -24,12 +24,16 @@ Web API key is saved shows the same key hint as the item card. Per-item
 history icons are not offered: they need an owned asset id, which this
 aggregate view lacks.
 */
-import { resolveStatsAndClassifieds, createSteamMarketLink, buildStnTradingHref, buildGladiatorHref } from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../utils/tf2StatsLinks/index.js";
+import { linksFor, hrefFor, needsKeyFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import { getCanonicalItemName } from "../../utils/tf2Schema.js";
 import {
   postsTfNeedsApiKey,
   applyPostsTfKeyHint,
+  applyApiKeyHint,
+  STEAM_MARKET_KEY_HINT_TITLE,
+  applyEffectUnknownHint,
   applyLoadingState,
   startRetryCountdown,
   stopRetryCountdown,
@@ -93,8 +97,9 @@ const panelCountdowns = new WeakMap();
 
 // Renders the link list; a `href: null` entry (a placeholder) becomes a
 // dimmed, non-clickable <span> rather than a dead link. A needsKey entry gets
-// the key hint and a rateLimitedUntil entry the countdown
-// (utils/linkButtonStates.js), whose end calls onPricedbRetry.
+// the key hint (its keyHintTitle, else posts.tf's) and a rateLimitedUntil entry the countdown
+// (utils/linkButtonStates.js), whose end calls onPricedbRetry. An
+// effectUnknown entry links, marked as searching every Unusual effect.
 function renderPanelLinks(panel, links, { onPricedbRetry } = {}) {
   const previousCountdown = panelCountdowns.get(panel);
   if (previousCountdown) stopRetryCountdown(previousCountdown);
@@ -107,7 +112,7 @@ function renderPanelLinks(panel, links, { onPricedbRetry } = {}) {
     panel.appendChild(span);
     return;
   }
-  links.forEach(({ label, href, needsKey, rateLimitedUntil, loading }) => {
+  links.forEach(({ label, href, needsKey, keyHintTitle, rateLimitedUntil, loading, effectUnknown = false }) => {
     if (loading) {
       const el = document.createElement("span");
       applyLoadingState(el, label);
@@ -116,7 +121,8 @@ function renderPanelLinks(panel, links, { onPricedbRetry } = {}) {
     }
     if (needsKey) {
       const el = document.createElement("span");
-      applyPostsTfKeyHint(el, label);
+      if (keyHintTitle) applyApiKeyHint(el, { label, title: keyHintTitle });
+      else applyPostsTfKeyHint(el, label);
       panel.appendChild(el);
       return;
     }
@@ -138,6 +144,7 @@ function renderPanelLinks(panel, links, { onPricedbRetry } = {}) {
     if (href) {
       el.href = href;
       el.target = "_blank";
+      applyEffectUnknownHint(el, effectUnknown);
     }
     panel.appendChild(el);
   });
@@ -259,23 +266,46 @@ async function buildExtraLinks(rawItemName) {
   // fixes that before anything downstream reads the name. See #129.
   const itemName = await getCanonicalItemName(withNonCraftablePrefix(stripTrailingTableJunk(rawItemName)));
   const resolved = await resolveStatsAndClassifieds(itemName);
+  // A table row never shows a sheen or killstreaker, so the sheen/killstreaker
+  // setting has nothing to filter here.
+  const catalogueLinks = linksFor(resolved.itemIdentity);
 
   const links = [
-    { label: "next BP", href: resolved.nextClassifiedsHref },
-    { label: "classic BP", href: resolved.classifiedsHref },
-    { label: "Gladiator", href: buildGladiatorHref(itemName) },
+    {
+      label: "next BP",
+      href: hrefFor(catalogueLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+      effectUnknown: effectUnknownFor(catalogueLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    },
+    {
+      label: "classic BP",
+      href: hrefFor(catalogueLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+      effectUnknown: effectUnknownFor(catalogueLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    },
+    { label: "Gladiator", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR) },
     // Kept without an href when only a missing Steam Web API key is in the
     // way (rendered as the key hint), dropped otherwise like any other miss.
-    { label: "posts.tf", href: resolved.postsTfHref, needsKey: await postsTfNeedsApiKey(resolved.classifiedsFilters, resolved.postsTfHref) },
-    { label: "MP", href: resolved.marketplaceHref },
-    { label: "Mannco", href: buildMannStoreHref(resolved.classifiedsFilters, itemName) },
-    // Not gated on classifiedsFilters (see buildStnTradingHref).
-    { label: "STN", href: buildStnTradingHref(itemName, resolved.classifiedsFilters) },
-    { label: "SCM", href: resolved.classifiedsFilters ? createSteamMarketLink(itemName, resolved.classifiedsFilters) : null },
+    {
+      label: "posts.tf",
+      href: hrefFor(catalogueLinks, DESTINATIONS.POSTS_TF),
+      needsKey: await postsTfNeedsApiKey(catalogueLinks),
+      effectUnknown: effectUnknownFor(catalogueLinks, DESTINATIONS.POSTS_TF),
+    },
+    { label: "MP", href: hrefFor(catalogueLinks, DESTINATIONS.MARKETPLACE), effectUnknown: effectUnknownFor(catalogueLinks, DESTINATIONS.MARKETPLACE) },
+    { label: "Mannco", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.MANNCO_STORE) },
+    // Not gated on the effect: there whenever the name is known.
+    { label: "STN", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING) },
+    // The table drops an item's "The", so a bare name needs the schema (the
+    // key) to settle it.
+    {
+      label: "SCM",
+      href: hrefFor(catalogueLinks, DESTINATIONS.STEAM_MARKET),
+      needsKey: needsKeyFor(catalogueLinks, DESTINATIONS.STEAM_MARKET),
+      keyHintTitle: STEAM_MARKET_KEY_HINT_TITLE,
+    },
   ].filter((link) => link.href || link.needsKey);
 
   const lookupPricedb = () =>
-    searchPricedbSkuStatus(itemName).then(({ sku, rateLimited, retryAfterMs }) => ({
+    searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)).then(({ sku, rateLimited, retryAfterMs }) => ({
       href: sku ? `https://pricedb.io/item/${encodeURIComponent(sku)}` : null,
       rateLimited,
       retryAt: rateLimited ? retryAtFromNow(retryAfterMs) : null,
@@ -306,16 +336,6 @@ function withPricedbResult(links, { href, rateLimited, retryAt }) {
     return [...links.slice(0, insertAt), { label: "pricedb.io", href: null, rateLimitedUntil: retryAt }, ...links.slice(insertAt)];
   }
   return links;
-}
-
-// A minimal mannco.store search: the item name plus (when resolved) its
-// quality. ../itemLinks/links.js's buildMannStoreHref needs a full item shape
-// this page cannot build.
-function buildMannStoreHref(filters, itemName) {
-  const params = new URLSearchParams();
-  params.set("search", itemName);
-  if (filters?.quality) params.set("quality", filters.quality);
-  return `https://mannco.store/tf2?${params.toString()}`;
 }
 
 // Store-bought items that are always Non-Craftable (see

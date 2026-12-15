@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 // Same pre-seeded schema cache pattern tests/addMarketplaceButton.test.js's
@@ -29,6 +29,22 @@ globalThis.chrome = {
   },
 };
 globalThis.fetch = async () => ({ json: async () => [] });
+
+// The resolver, wrapped so a test can hold one resolve: it has no per-call
+// storage read left to stall.
+const realResolver = await import("../utils/tf2StatsLinks/index.js");
+let holdNextResolve = null;
+mock.module("../utils/tf2StatsLinks/index.js", {
+  namedExports: {
+    ...realResolver,
+    async resolveStatsAndClassifieds(...args) {
+      const hold = holdNextResolve;
+      holdNextResolve = null;
+      if (hold) await hold();
+      return realResolver.resolveStatsAndClassifieds(...args);
+    },
+  },
+});
 
 const { addStnButton } = await import("../backpack.tf/nextUI/addStnButton/content.js");
 const { addMarketplaceButton } = await import("../backpack.tf/nextUI/addMarketplaceButton/content.js");
@@ -288,7 +304,7 @@ test("inserts the stntrading.eu button as a sibling right BEFORE the marketplace
   assert.equal(button.href, "https://stntrading.eu/item/tf2/Reclaimed+Metal");
 });
 
-// Confirmed live (scrap.tf/itemLinks/links.js's own buildStnTradingHref): an
+// Confirmed live (the link catalogue's stntrading.eu rule): an
 // Unusual keeps the literal "Unusual" word and inserts the effect name.
 test("an Unusual item's href keeps the literal 'Unusual' word and inserts the effect name", async () => {
   installGlobals();
@@ -406,18 +422,9 @@ test("REGRESSION: an older resolve that finishes after a newer one (fast re-hove
   const { popper, anchor } = buildTooltip({ itemName: "Reclaimed Metal", qualityId: 6, withMarketplace: true });
   global.document = makeDocument([popper]);
 
-  // Hold the first storage read (the Sheen/Killstreaker setting lookup inside
-  // resolveStatsAndClassifieds) so the first hover's resolve stalls.
-  const realGet = globalThis.chrome.storage.local.get;
+  // Hold the first hover's resolve so it stalls.
   let releaseFirst;
-  let held = false;
-  globalThis.chrome.storage.local.get = async (...args) => {
-    if (!held) {
-      held = true;
-      await new Promise((resolve) => (releaseFirst = resolve));
-    }
-    return realGet(...args);
-  };
+  holdNextResolve = () => new Promise((resolve) => (releaseFirst = resolve));
 
   try {
     addStnButton(); // first hover: Reclaimed Metal, stalled
@@ -431,7 +438,7 @@ test("REGRESSION: an older resolve that finishes after a newer one (fast re-hove
     releaseFirst(); // the stale first resolve finishes last
     await flush();
   } finally {
-    globalThis.chrome.storage.local.get = realGet;
+    holdNextResolve = null;
   }
 
   assert.equal(document.querySelectorAll(".tf2te-stn-button").length, 1);

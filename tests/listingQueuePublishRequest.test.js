@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildListingParams, publishListing, LISTING_ENDPOINT } from "../backpack.tf/oldUI/listingQueue/publishRequest.js";
+import { buildListingParams, publishListing, LISTING_ENDPOINT } from "../backpack.tf/classicUI/listingQueue/publishRequest.js";
 
 test("buildListingParams builds the full confirmed param shape", () => {
   const params = buildListingParams({

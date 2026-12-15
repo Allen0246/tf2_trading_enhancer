@@ -2101,7 +2101,7 @@ window.__tf2te__.scripts.push(
                     // a specific asset in THEIR inventory (see addListingItem)
                     // - only makes sense while looking at their inventory tab.
                     // Buy listing (for_item unset, for_item_name set instead -
-                    // see backpack.tf/{oldUI,nextUI}/fixTradeOfferLinks/content.js on why there's no
+                    // see backpack.tf/{classicUI,nextUI}/fixTradeOfferLinks/content.js on why there's no
                     // specific asset for those): fulfilling it means adding a
                     // matching item from YOUR OWN inventory instead, so the
                     // button shows on the opposite tab for that case.
@@ -3085,7 +3085,7 @@ window.__tf2te__.scripts.push(
              * Matches are found with this file's OWN code (findMatchingNames)
              * against this in-memory array, rather than a native <datalist>
              * (input list="...") - same reasoning
-             * backpack.tf/oldUI/premiumSearchSkinAutocomplete/content.js
+             * backpack.tf/classicUI/premiumSearchSkinAutocomplete/content.js
              * already applied for its own Tab-to-autocomplete field. A native
              * datalist silently drops real matches once the suggestion list
              * gets large enough.
@@ -3122,7 +3122,7 @@ window.__tf2te__.scripts.push(
             /**
              * Finds every known item name CONTAINING `query` (case-
              * insensitive, anywhere in the name) - the matching half of the
-             * same Tab-to-autocomplete UX backpack.tf/oldUI/
+             * same Tab-to-autocomplete UX backpack.tf/classicUI/
              * premiumSearchSkinAutocomplete/content.js's own
              * findSkinNamesByPrefix provides for a static skin database,
              * applied here to availableNames (the CURRENT inventory/side's
@@ -3166,7 +3166,7 @@ window.__tf2te__.scripts.push(
             // name_control's own dropdown state - a clickable list of every
             // current match (not one at a time via repeated Tab presses): a
             // better fit than
-            // backpack.tf/oldUI/premiumSearchSkinAutocomplete/content.js's
+            // backpack.tf/classicUI/premiumSearchSkinAutocomplete/content.js's
             // own Tab-cycle pattern for THIS field specifically, since that
             // one suits a small/simple static skin-name field better than it
             // suits a large (195-310 unique name), dynamic personal
@@ -3667,15 +3667,12 @@ window.__tf2te__.scripts.push(
                     return [retry, open];
                 }
 
-                // Same outbound profile links steamcommunity.com/steamLinks/
-                // content.js shows on a Steam profile page - duplicated here
-                // (not imported) since this whole file runs as a classic
-                // (non-module) MAIN-world script and can't use import/export
-                // at all (see this file's own header, same reason
-                // QUALITY_ID_BY_NAME/ITEMS_QUALITY/etc. are duplicated
-                // higher up). steamdb.info is deliberately left out here.
-                // Keep in sync with steamLinks/content.js's own linksInfo and
-                // tradeOffersList.js's buttons if that list ever changes.
+                // The profile links from utils/profileLinks.js, minus
+                // steamdb.info (TRADE_OFFER_PROFILE_LINK_LABELS there). A copy,
+                // not an import: this whole file runs as a classic (non-module)
+                // MAIN-world script (see this file's own header, same reason
+                // QUALITY_ID_BY_NAME/ITEMS_QUALITY/etc. are duplicated higher
+                // up). tests/steamLinksContent.test.js fails if the two differ.
                 const PARTNER_PROFILE_LINKS = [
                     { label: 'next.bp.tf', href: (id) => `https://next.backpack.tf/profiles/${id}` },
                     { label: 'bp.tf', href: (id) => `https://backpack.tf/profiles/${id}` },
@@ -4283,7 +4280,7 @@ window.__tf2te__.scripts.push(
                  * param (already handled below to pre-add exactly that one
                  * asset on page load) names a specific item in THEIR
                  * inventory; for a buy listing, there's no specific asset
-                 * (see backpack.tf/{oldUI,nextUI}/fixTradeOfferLinks/content.js), so this instead
+                 * (see backpack.tf/{classicUI,nextUI}/fixTradeOfferLinks/content.js), so this instead
                  * adds a matching item from YOUR OWN inventory by name, since
                  * fulfilling a buy order means you're the one selling. Either
                  * way it's a shortcut over manually reading the item's name
@@ -4297,7 +4294,7 @@ window.__tf2te__.scripts.push(
                     // 0 = buy order, 1 = sell order (see this file's own
                     // header note). Driven by intent rather than merely
                     // "for_item is missing" - listing_intent is the more
-                    // direct, explicit signal (backpack.tf/oldUI/
+                    // direct, explicit signal (backpack.tf/classicUI/
                     // fixTradeOfferLinks/content.js's own header note
                     // confirms live that classic backpack.tf's native link in
                     // fact never sends for_item at all for a buy listing, so

@@ -18,9 +18,10 @@ globalThis.chrome = {
       get: async () => ({
         ...(savedSteamApiKey ? { steamApiKey: savedSteamApiKey } : {}),
         tf2SchemaCache: {
-          itemNameToDefindex: { "Rocket Launcher": 205 },
+          itemNameToDefindex: { "Rocket Launcher": 205, "Team Captain": 378, Strangifier: 5661, "Taunt: The Bunnyhopper": 30920, Unusualifier: 9258 },
           defindexToItemName: { 205: "Black Box" },
           effectNameToId: { "Fountain of Delight": 22 },
+          tauntIconToItemName: { taunt_the_bunnyhopper: "Taunt: The Bunnyhopper" },
           fetchedAt: Date.now(),
           schemaShapeVersion: 4,
         },
@@ -40,12 +41,13 @@ const { resolveItemDetails, insertPricedbLink, insertPricedbRateLimited, insertP
 );
 const { __resetPricedbCacheForTests } = await import("../utils/pricedb.js");
 
-function fakeItemEl({ classes = [], defindex = null, dataContent = null } = {}) {
+function fakeItemEl({ classes = [], defindex = null, dataContent = null, style = null } = {}) {
   return {
     classList: { contains: (name) => classes.includes(name) },
     getAttribute: (name) => {
       if (name === "data-defindex") return defindex;
       if (name === "data-content") return dataContent;
+      if (name === "style") return style;
       return null;
     },
   };
@@ -73,8 +75,8 @@ test("resolves a plain Unique item's full ItemDetails shape", async () => {
   assert.ok(details.links.some((l) => l.label === "backpack.tf stats"));
   assert.ok(details.links.some((l) => l.label === "Steam Market"));
   assert.ok(details.links.some((l) => l.label === "marketplace.tf"));
-  assert.match(details.classifiedsHref, /^https:\/\/backpack\.tf\/classifieds\?/);
-  assert.match(details.nextClassifiedsHref, /^https:\/\/next\.backpack\.tf\/classifieds\?/);
+  assert.match(details.classifieds.href, /^https:\/\/backpack\.tf\/classifieds\?/);
+  assert.match(details.nextClassifieds.href, /^https:\/\/next\.backpack\.tf\/classifieds\?/);
 });
 
 // --- stntrading.eu -----------------------------------------------------------
@@ -99,7 +101,7 @@ test("still includes the stntrading.eu link on the /buy/weapons page, even thoug
 });
 
 // An Unusual's own stntrading.eu link is a THIRD, distinct naming
-// convention - see buildStnTradingHref's own header note. Confirmed live:
+// convention - see the link catalogue's stntrading.eu rule. Confirmed live:
 // https://stntrading.eu/item/tf2/Unusual+Cuban+Smoke+Throttlehead
 test("an Unusual's stntrading.eu link keeps the literal 'Unusual' word AND inserts the effect name, unlike steamMarketName (no effect) or searchDisplayName (no 'Unusual')", async () => {
   const itemEl = fakeItemEl({ classes: ["quality5"], dataContent: "Effect: Cuban Smoke" });
@@ -259,14 +261,59 @@ test("includes the Steam Market button on a non-weapons /buy/ page", async () =>
   assert.ok(details.links.some((l) => l.label === "Steam Market"));
 });
 
+// The stats buttons come from the link catalogue; one key prompt stands in
+// for what a missing key blocks.
+const STATS_PROMPT = "Set Steam API key for stats/classifieds";
+const statsButtons = (details) => details.links.filter(({ label }) => label.endsWith("backpack.tf stats"));
+
+test("stats buttons: a resolved Strangifier links both stats pages by its target's defindex, with no key prompt", async () => {
+  const details = await resolveItemDetails("Rocket Launcher Strangifier", fakeItemEl());
+  assert.deepEqual(
+    statsButtons(details).map(({ label, href }) => [label, href]),
+    [
+      ["next.backpack.tf stats", "https://next.backpack.tf/stats/Unique/Strangifier/Tradable/Craftable/205"],
+      ["backpack.tf stats", "https://backpack.tf/stats/Unique/Strangifier/Tradable/Craftable/205"],
+    ]
+  );
+  assert.equal(details.links.some(({ label }) => label === STATS_PROMPT), false);
+  assert.equal(details.statsUnresolved, false);
+});
+
+test("stats buttons: a Kit whose target isn't in the schema gets the one key prompt instead", async () => {
+  const details = await resolveItemDetails("Professional Wrap Assassin Kit", fakeItemEl());
+  assert.deepEqual(statsButtons(details), []);
+  const [prompt] = details.links;
+  assert.equal(prompt.label, STATS_PROMPT);
+  assert.equal(prompt.needsKey, true);
+  assert.equal(details.statsUnresolved, true);
+});
+
+test("stats buttons: an Unusual whose effect id can't be looked up keeps both stats buttons and both classifieds icons (every effect, marked), with no key prompt", async () => {
+  const itemEl = fakeItemEl({ classes: ["quality5"], dataContent: "Effect: Some Brand New Effect" });
+  const details = await resolveItemDetails("Team Captain", itemEl);
+  assert.notEqual(details.links[0].label, STATS_PROMPT);
+  assert.equal(details.statsUnresolved, false);
+  assert.deepEqual(
+    statsButtons(details).map(({ href, effectUnknown }) => [href, effectUnknown]),
+    [
+      ["https://next.backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable", true],
+      ["https://backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable", true],
+    ]
+  );
+  for (const classifieds of [details.classifieds, details.nextClassifieds]) {
+    assert.equal(new URL(classifieds.href).searchParams.has("particle"), false);
+    assert.equal(classifieds.effectUnknown, true);
+  }
+});
+
 test("pairs the two stats buttons with their own classifieds shortcut hrefs", async () => {
   const details = await resolveItemDetails("Rocket Launcher", fakeItemEl());
 
-  assert.match(details.classifiedsHref, /^https:\/\/backpack\.tf\/classifieds\?/);
-  assert.match(details.nextClassifiedsHref, /^https:\/\/next\.backpack\.tf\/classifieds\?/);
+  assert.match(details.classifieds.href, /^https:\/\/backpack\.tf\/classifieds\?/);
+  assert.match(details.nextClassifieds.href, /^https:\/\/next\.backpack\.tf\/classifieds\?/);
   // Both are independently buildable from the same resolved shape - not
   // coupled to any particular link's own href.
-  assert.notEqual(details.classifiedsHref, details.nextClassifiedsHref);
+  assert.notEqual(details.classifieds.href, details.nextClassifieds.href);
 });
 
 // Regression test for a live bug report: itemShape.js's own detectItemShape
@@ -281,12 +328,12 @@ test("pairs the two stats buttons with their own classifieds shortcut hrefs", as
 // exercises the field itemShape.js was silently dropping.
 test("a Fabricator's classifieds shortcut hrefs carry the correct killstreakTier - 2 for Specialized, 3 for Professional", async () => {
   const specialized = await resolveItemDetails("Specialized Rocket Launcher Kit Fabricator", fakeItemEl());
-  assert.equal(new URL(specialized.nextClassifiedsHref).searchParams.get("killstreakTier"), "2");
-  assert.equal(new URL(specialized.classifiedsHref).searchParams.get("killstreak_tier"), "2");
+  assert.equal(new URL(specialized.nextClassifieds.href).searchParams.get("killstreakTier"), "2");
+  assert.equal(new URL(specialized.classifieds.href).searchParams.get("killstreak_tier"), "2");
 
   const professional = await resolveItemDetails("Professional Rocket Launcher Kit Fabricator", fakeItemEl());
-  assert.equal(new URL(professional.nextClassifiedsHref).searchParams.get("killstreakTier"), "3");
-  assert.equal(new URL(professional.classifiedsHref).searchParams.get("killstreak_tier"), "3");
+  assert.equal(new URL(professional.nextClassifieds.href).searchParams.get("killstreakTier"), "3");
+  assert.equal(new URL(professional.classifieds.href).searchParams.get("killstreak_tier"), "3");
 });
 
 // A Killstreak Kit/Fabricator must get a mannco.store button (links.js's
@@ -315,17 +362,17 @@ test("a Kit Fabricator's mannco.store link bare-searches its own full reconstruc
 // Set Series #2"): goes through the REAL detectItemShape (via
 // resolveItemDetails), same reasoning as the killstreakTier regression test
 // above - "Professor Speks" isn't in this file's own schema fixture, so
-// statsUnresolved is expected here (irrelevant to what this test checks: the
+// the stats key prompt is expected here (irrelevant to what this test checks: the
 // classifieds link's own item-name/targetItem params). Confirmed live:
 // https://next.backpack.tf/classifieds?itemName=Chemistry%20Set&quality=6&
 // targetItem=Professor%20Speks
 test("a Strangifier Chemistry Set's classifieds link searches 'Chemistry Set' (not 'Strangifier'), filtered by targetItem", async () => {
   const details = await resolveItemDetails("Professor Speks Strangifier Chemistry Set Series #2", fakeItemEl());
-  const nextUrl = new URL(details.nextClassifiedsHref);
+  const nextUrl = new URL(details.nextClassifieds.href);
   assert.equal(nextUrl.searchParams.get("itemName"), "Chemistry Set");
   assert.equal(nextUrl.searchParams.get("targetItem"), "Professor Speks");
 
-  const classicUrl = new URL(details.classifiedsHref);
+  const classicUrl = new URL(details.classifieds.href);
   assert.equal(classicUrl.searchParams.get("item"), "Chemistry Set");
 });
 
@@ -336,7 +383,7 @@ test("a Strangifier Chemistry Set's classifieds link searches 'Chemistry Set' (n
 // needs ("Specialized Killstreak Conniver's Kunai Kit Fabricator"). Uses the
 // real detectItemShape (via resolveItemDetails), same reasoning as the
 // killstreakTier regression test above - "Conniver's Kunai" isn't in this
-// file's own schema fixture, so statsUnresolved is expected here (irrelevant
+// file's own schema fixture, so the stats key prompt is expected here (irrelevant
 // to what this test checks: the Steam Market link's own item-name segment).
 test("a Fabricator's Steam Market link includes 'Killstreak' and the correct tier word - not the bare raw name", async () => {
   const details = await resolveItemDetails("Specialized Conniver's Kunai Kit Fabricator", fakeItemEl());
@@ -386,6 +433,11 @@ test("a Strange-tracking War Paint tool with its own Unusual effect gets a clean
   assert.equal(details.displayName, "Beachy Boy War Paint (Minimal Wear)");
   assert.equal(details.qualityColor, "#8650ac");
   assert.equal(details.effectName, "Hot");
+  // The links use Steam's market name, which keeps "Strange" and never says
+  // "Unusual" for a War Paint.
+  const steamMarket = new URL(details.links.find((l) => l.label === "Steam Market").href);
+  assert.equal(decodeURIComponent(steamMarket.pathname), "/market/listings/440/Strange Beachy Boy War Paint (Minimal Wear)");
+  assert.equal(steamMarket.searchParams.get("q"), "Hot");
 });
 
 test("carries killstreak tier name through from the shape", async () => {
@@ -426,9 +478,9 @@ test("omits sheen/killstreaker from every link builder when the filter setting i
     assert.equal(details.killstreakerName, "Fire Horns");
     assert.equal(details.killstreakTierName, "Professional Killstreak");
 
-    assert.equal(new URL(details.classifiedsHref).searchParams.get("sheen"), null);
-    assert.equal(new URL(details.nextClassifiedsHref).searchParams.get("sheen"), null);
-    assert.equal(new URL(details.nextClassifiedsHref).searchParams.get("killstreaker"), null);
+    assert.equal(new URL(details.classifieds.href).searchParams.get("sheen"), null);
+    assert.equal(new URL(details.nextClassifieds.href).searchParams.get("sheen"), null);
+    assert.equal(new URL(details.nextClassifieds.href).searchParams.get("killstreaker"), null);
 
     const marketplaceLink = details.links.find((l) => l.label === "marketplace.tf");
     assert.ok(marketplaceLink);
@@ -496,17 +548,17 @@ test("omits the posts.tf link when the item's schema defindex can't be resolved 
   // postsTfApplies tells the caller not to even reserve a slot/placeholder.
   assert.equal(details.postsTfApplies, false);
   const postsTfResult = await details.postsTfPromise;
-  // Also no key hint - posts.tf isn't built for Fabricators at all
-  // regardless of any key (see postsTfCoversItemType), so prompting for one
-  // here would be misleading.
-  assert.deepEqual(postsTfResult, { href: null, needsKey: false });
+  // Also no key hint - posts.tf has no link for Fabricators regardless of
+  // any key (the link catalogue's posts.tf rule), so prompting for one here
+  // would be misleading.
+  assert.deepEqual(postsTfResult, { href: null, needsKey: false, effectUnknown: false });
   const links = insertPostsTfResult(details.links, postsTfResult, details.statsUnresolved);
   assert.equal(links.some((l) => l.label === "posts.tf"), false);
 });
 
-// Regression: buildPostsTfLink needs the schema for every item type, unlike
+// Regression: posts.tf's link needs the schema for every item type, unlike
 // backpack.tf's own name-based stats links, which need none for a generic
-// item - so shape.statsUnresolved stays false even when posts.tf alone can't
+// item - so the stats key prompt stays off even when posts.tf alone can't
 // resolve. See insertPostsTfResult's own note on the resulting
 // redundant-prompt guard.
 test("shows posts.tf's compact key hint when only posts.tf fails to resolve and no key is saved, even though stats/classifieds/everything else worked fine", async () => {
@@ -518,7 +570,7 @@ test("shows posts.tf's compact key hint when only posts.tf fails to resolve and 
   assert.ok(details.links.some((l) => l.href?.includes("next.backpack.tf")));
 
   const postsTfResult = await details.postsTfPromise;
-  assert.deepEqual(postsTfResult, { href: null, needsKey: true });
+  assert.deepEqual(postsTfResult, { href: null, needsKey: true, effectUnknown: false });
   const links = insertPostsTfResult(details.links, postsTfResult, details.statsUnresolved);
 
   const hint = links.find((l) => l.label === "posts.tf");
@@ -533,12 +585,44 @@ test("REGRESSION: with a key already saved, an unresolved posts.tf shows no key 
   try {
     const details = await resolveItemDetails("Second Banana", fakeItemEl());
     const postsTfResult = await details.postsTfPromise;
-    assert.deepEqual(postsTfResult, { href: null, needsKey: false });
+    assert.deepEqual(postsTfResult, { href: null, needsKey: false, effectUnknown: false });
     const links = insertPostsTfResult(details.links, postsTfResult, details.statsUnresolved);
     assert.equal(links.some((l) => l.label === "posts.tf" || /Steam API key/.test(l.label)), false);
   } finally {
     savedSteamApiKey = null;
   }
+});
+
+function decodePostsTfItem(href) {
+  const b64 = new URL(href).searchParams.get("q");
+  return JSON.parse(Buffer.from(b64 + "=".repeat((4 - (b64.length % 4)) % 4), "base64").toString("utf8")).u[0];
+}
+
+// The user's decision (link catalogue, posts.tf): a plain Strangifier is an
+// "any Strangifier" search on every site; scrap.tf used to show none.
+test("a plain Strangifier gets a posts.tf link (an 'any Strangifier' search)", async () => {
+  const details = await resolveItemDetails("Strangifier", fakeItemEl());
+  assert.equal(details.postsTfApplies, true);
+  const { href } = await details.postsTfPromise;
+  assert.deepEqual(decodePostsTfItem(href), { defindex: 5661, quality: 6, craftable: true });
+});
+
+test("an Unusual whose effect isn't shown still gets a posts.tf link, searching every effect, and says so", async () => {
+  const details = await resolveItemDetails("Unusual Team Captain", fakeItemEl({ classes: ["quality5"] }));
+  const postsTfResult = await details.postsTfPromise;
+  assert.deepEqual(decodePostsTfItem(postsTfResult.href), { defindex: 378, quality: 5, craftable: true });
+  assert.equal(postsTfResult.effectUnknown, true);
+  const links = insertPostsTfResult(details.links, postsTfResult, details.statsUnresolved);
+  assert.equal(links.find((l) => l.label === "posts.tf").effectUnknown, true);
+});
+
+// A Taunt Unusualifier's title is just "Unusualifier"; its target comes off
+// the tile's icon (as tests/itemShape.test.js).
+test("an Unusualifier gets no posts.tf link and no slot (the user's check: posts.tf can't search them)", async () => {
+  const style = "background-image:url(https://steamcdn-a.akamaihd.net/apps/440/icons/taunt_the_bunnyhopper.dfb3285b0a35881593055cb69cd009a9d9c44af4.png);";
+  const details = await resolveItemDetails("Unusualifier", fakeItemEl({ classes: ["quality5"], defindex: "9258", style }));
+  assert.equal(details.postsTfApplies, false);
+  assert.equal((await details.postsTfPromise).href, null);
 });
 
 // REGRESSION guard: unlike next.backpack.tf's own tooltip TITLE text (which

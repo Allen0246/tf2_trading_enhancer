@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spellHighlight } from "../backpack.tf/oldUI/spellHighlight/content.js";
+import { spellHighlight } from "../backpack.tf/classicUI/spellHighlight/content.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why
 // this repo hand-rolls rather than pulling in jsdom).

@@ -8,7 +8,7 @@ the page's own Almanac search API response, never in the rendered table at
 all: confirmed live (real page HTML) that table's own "Last Seen" column
 only ever shows the CURRENT owner's own last-seen date - there is no
 previous-owner date rendered anywhere on the page to scrape the way classic
-UI's own ../../oldUI/premiumSearchLastSeenHighlight/content.js can. So this
+UI's own ../../classicUI/premiumSearchLastSeenHighlight/content.js can. So this
 intercepts the page's own fetch/XHR calls to its search endpoint and reads
 the ownership-history array straight out of the JSON response instead.
 

@@ -3,7 +3,7 @@
 classifieds listing's own item name, an item-preview hover tooltip's own
 title, or a /stats page's own item title, copies the plain item name text to
 the clipboard. Same idea as the classic-UI version
-(../../oldUI/copyItemName/content.js), rebuilt here against next.backpack.tf's
+(../../classicUI/copyItemName/content.js), rebuilt here against next.backpack.tf's
 own Vue markup rather than guessed fresh:
   - .listing__details__header is the exact selector this extension's own
     fixTradeOfferLinks/content.js already reads a listing's item name from

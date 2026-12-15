@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { premiumSearchSkinAutocomplete } from "../backpack.tf/oldUI/premiumSearchSkinAutocomplete/content.js";
+import { premiumSearchSkinAutocomplete } from "../backpack.tf/classicUI/premiumSearchSkinAutocomplete/content.js";
 import { __resetWarpaintsCacheForTests } from "../utils/warpaints.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why

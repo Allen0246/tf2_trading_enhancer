@@ -10,6 +10,7 @@
  * only the leaf, stateless pieces.
  */
 import { parsePriceParts } from "../../utils/priceText.js";
+import { applyEffectUnknownHint } from "../../utils/linkButtonStates.js";
 
 /*
 @description: Reads the real item identity off a Market listing page's own
@@ -105,8 +106,13 @@ most of this function's callers (marketListingLinks/marketListingModal)
 have no specific asset id to link to, only itemQuickLinks
 (a Steam inventory page, where a specific owned asset IS always selected)
 passes this.
+@param {boolean} [options.statsEffectUnknown] - the stats page shows every
+Unusual effect because the item's isn't known (the link catalogue's
+effectUnknownFor): the stats icon gets the "!" hint.
+@param {boolean} [options.classifiedsEffectUnknown] - the same for the
+classifieds search (📰).
 */
-export function createStatsRow(siteName, statsHref, classifiedsHref, historyHref) {
+export function createStatsRow(siteName, statsHref, classifiedsHref, historyHref, { statsEffectUnknown = false, classifiedsEffectUnknown = false } = {}) {
   if (!statsHref && !classifiedsHref && !historyHref) return null;
 
   const row = document.createElement("div");
@@ -128,6 +134,7 @@ export function createStatsRow(siteName, statsHref, classifiedsHref, historyHref
     statsLink.style.color = "#7ab0d0";
     statsLink.style.display = "inline-flex";
     statsLink.innerHTML = BARS_ICON_SVG;
+    applyEffectUnknownHint(statsLink, statsEffectUnknown);
     row.appendChild(statsLink);
   }
 
@@ -140,6 +147,7 @@ export function createStatsRow(siteName, statsHref, classifiedsHref, historyHref
     classifiedsLink.style.textDecoration = "none";
     classifiedsLink.style.fontSize = "15px";
     classifiedsLink.textContent = "📰";
+    applyEffectUnknownHint(classifiedsLink, classifiedsEffectUnknown);
     row.appendChild(classifiedsLink);
   }
 

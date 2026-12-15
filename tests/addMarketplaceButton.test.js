@@ -38,6 +38,7 @@ globalThis.chrome = {
 globalThis.fetch = async () => ({ json: async () => [{ name: "Brain Candy", defindex: 500 }] });
 
 const { addMarketplaceButton } = await import("../backpack.tf/nextUI/addMarketplaceButton/content.js");
+const { EFFECT_UNKNOWN_HINT_TITLE } = await import("../utils/linkButtonStates.js");
 
 // Minimal hand-rolled fake DOM (see tests/fixTradeOfferLinks.test.js's own
 // header comment for why this repo hand-rolls this instead of pulling in
@@ -86,6 +87,7 @@ class FakeElement {
     this._textContent = "";
     this._className = "";
     this.style = {};
+    this.dataset = {};
     const classSet = new Set();
     this.classList = {
       contains: (c) => classSet.has(c),
@@ -173,6 +175,7 @@ function makeDocument(rootChildren = []) {
   return {
     body,
     createElement: (tag) => new FakeElement(tag),
+    createElementNS: (namespace, tag) => new FakeElement(tag),
     querySelectorAll: (selector) => body.querySelectorAll(selector),
     querySelector: (selector) => body.querySelector(selector),
   };
@@ -216,10 +219,12 @@ function getMarketplaceButton() {
 // Builds a Classifieds anchor shaped exactly like the real one confirmed live
 // in next.backpack.tf's item-preview tooltip:
 // <a href="/classifieds?itemName=...&quality=11" class="btn btn-outline-brand btn-item-tooltip">
-function buildClassifiedsAnchor(itemName, qualityId, { scopedAttr = "data-v-b49f43c8", targetItem } = {}) {
+function buildClassifiedsAnchor(itemName, qualityId, { scopedAttr = "data-v-b49f43c8", targetItem, elevatedQuality, craftable } = {}) {
   const anchor = new FakeElement("a");
   let href = `/classifieds?itemName=${encodeURIComponent(itemName)}&quality=${qualityId}`;
   if (targetItem) href += `&targetItem=${encodeURIComponent(targetItem)}`;
+  if (elevatedQuality) href += `&elevatedQuality=${elevatedQuality}`;
+  if (craftable) href += `&craftable=${craftable}`;
   anchor.setAttribute("href", href);
   anchor.className = "btn btn-outline-brand btn-item-tooltip";
   if (scopedAttr) anchor.setAttribute(scopedAttr, "");
@@ -274,6 +279,8 @@ function buildTooltip({
   titleText,
   paintName,
   targetItem,
+  elevatedQuality,
+  craftable,
 } = {}) {
   const popper = new FakeElement("div");
   popper.classList.add("tippy-popper");
@@ -324,7 +331,7 @@ function buildTooltip({
     popper.appendChild(skinLink);
   }
 
-  const anchor = buildClassifiedsAnchor(itemName, qualityId, { targetItem });
+  const anchor = buildClassifiedsAnchor(itemName, qualityId, { targetItem, elevatedQuality, craftable });
   const linksWrap = buildContentLinksRow(anchor);
   popper.appendChild(linksWrap);
 
@@ -342,6 +349,49 @@ test("reads the tooltip's own Unusual-effect label and includes it in the market
   const button = getMarketplaceButton();
   const url = new URL(button.href, "https://marketplace.tf/");
   assert.equal(url.searchParams.get("seffect[]"), "71");
+});
+
+// Confirmed live: a Strange Unusual's Classifieds link is
+// "...&quality=5&particle=281&elevatedQuality=11"; we used to send sstrange=0.
+test("REGRESSION: a Strange Unusual (elevatedQuality=11 on the anchor) sends sstrange=1; a plain Unusual sstrange=0", async () => {
+  for (const [elevatedQuality, expected] of [["11", "1"], [undefined, "0"]]) {
+    installGlobals();
+    const { popper } = buildTooltip({ itemName: "Lil' Bitey", qualityId: 5, effectName: "Jellyfish Field", elevatedQuality });
+    global.document = makeDocument([popper]);
+
+    addMarketplaceButton();
+    await flush();
+
+    const url = new URL(getMarketplaceButton().href, "https://marketplace.tf/");
+    assert.equal(url.searchParams.get("sstrange"), expected);
+    assert.equal(url.searchParams.get("squality[]"), "5");
+  }
+});
+
+// Confirmed live: "/classifieds?itemName=Camera%20Beard&quality=1&elevatedQuality=11"
+// on a Strange Genuine Camera Beard.
+test("REGRESSION: a Strange Genuine (elevatedQuality=11 on quality=1) sends sstrange=1 and keeps Genuine", async () => {
+  installGlobals();
+  const { popper } = buildTooltip({ itemName: "Camera Beard", qualityId: 1, elevatedQuality: "11" });
+  global.document = makeDocument([popper]);
+
+  addMarketplaceButton();
+  await flush();
+
+  const url = new URL(getMarketplaceButton().href, "https://marketplace.tf/");
+  assert.equal(url.searchParams.get("sstrange"), "1");
+  assert.equal(url.searchParams.get("squality[]"), "1");
+});
+
+test("a Non-Craftable item (craftable=0 on the anchor) sends scraftable=0", async () => {
+  installGlobals();
+  const { popper } = buildTooltip({ itemName: "Camera Beard", qualityId: 6, craftable: "0" });
+  global.document = makeDocument([popper]);
+
+  addMarketplaceButton();
+  await flush();
+
+  assert.equal(new URL(getMarketplaceButton().href, "https://marketplace.tf/").searchParams.get("scraftable"), "0");
 });
 
 test("a Decorated Weapon (skin + wear tier rows found) dispatches to the decoratedWeapon builder: spaintkit/swear set, sterm is the bare weapon name", async () => {
@@ -791,7 +841,7 @@ test("REGRESSION: an Unusual Taunt with no effect row still filters by the ancho
   assert.equal(url.searchParams.get("seffect[]"), "3072");
 });
 
-test("an Unusual item with no effect label found still gets a marketplace.tf link, just with no effect filter", async () => {
+test("an Unusual item with no effect label found still gets a marketplace.tf link, searching every effect, and the button says so", async () => {
   installGlobals();
   const { popper, anchor } = buildTooltip({ itemName: "Team Captain", qualityId: 5 }); // no effectName
   global.document = makeDocument([popper]);
@@ -801,7 +851,9 @@ test("an Unusual item with no effect label found still gets a marketplace.tf lin
 
   const button = getMarketplaceButton();
   const url = new URL(button.href, "https://marketplace.tf/");
-  assert.equal(url.searchParams.get("seffect[]"), "-2");
+  // Not "-2" (marketplace.tf's "no effect", which found nothing for an Unusual).
+  assert.equal(url.searchParams.has("seffect[]"), false);
+  assert.equal(button.title, EFFECT_UNKNOWN_HINT_TITLE);
 });
 
 test("inserts a marketplace.tf button in its own row after the Classifieds row, cloning the button's classes and reusing the mb-1 row class", async () => {

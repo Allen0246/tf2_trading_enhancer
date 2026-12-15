@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 // chrome.runtime.getURL to resolve to the real on-disk module" pattern
 // tests/background.test.js uses, so the router's own real dynamic-import
 // branching runs for real against the real utils/scriptRouter.js,
-// backpack.tf/oldUI/addKSButtons/content.js, and both
-// backpack.tf/oldUI/fixTradeOfferLinks/content.js and
+// backpack.tf/classicUI/killstreakTierNav/content.js, and both
+// backpack.tf/classicUI/fixTradeOfferLinks/content.js and
 // backpack.tf/nextUI/fixTradeOfferLinks/content.js modules (each already has
 // its own dedicated, deeper test file - this file only cares about the
 // router's OWN dispatch decisions, not those modules' full behavior).
@@ -28,7 +28,7 @@ function fakeGetURL(path) {
   return new URL(`../${path}`, import.meta.url).href;
 }
 
-// Just enough of `document` that addKSButtons/fixTradeOfferLinks (dynamically
+// Just enough of `document` that killstreakTierNav/fixTradeOfferLinks (dynamically
 // imported and called for real by the router) can run their own early-return
 // guards without throwing - neither call finds a real page to attach to here,
 // which is fine, since this file only asserts on the router's OWN dispatch
@@ -125,6 +125,7 @@ test("classic backpack.tf /stats page loads Killstreak Buttons, the Trade Offer 
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",
@@ -144,7 +145,7 @@ test("classic backpack.tf /stats page loads Killstreak Buttons, the Trade Offer 
   assert.equal(info.settled, true);
 });
 
-test("classic backpack.tf /classifieds page loads Killstreak Buttons, the Trade Offer Link Fix, the Marketplace.tf Button, Copy Item Name, Spell Highlight, Profile Trade Link, Effect Class Filter, Unusual Category Filter, Inventory Group By, Effect Category Filter, the old-UI Spell Filter Toggle, the old-UI Strange Filter Toggle, and the Classifieds Search Filter", async () => {
+test("classic backpack.tf /classifieds page loads Killstreak Buttons, the Trade Offer Link Fix, the Marketplace.tf Button, Copy Item Name, Spell Highlight, Profile Trade Link, Effect Class Filter, Unusual Category Filter, Inventory Group By, Effect Category Filter, the old-UI Spell, Strange and Festivized Filter Toggles, and the Classifieds Search Filter", async () => {
   const info = await runRouterFor("https://backpack.tf/classifieds?item=Rocket%20Launcher", "backpack.tf");
   assert.deepEqual(info.scripts, [
     "Killstreak Buttons",
@@ -152,6 +153,7 @@ test("classic backpack.tf /classifieds page loads Killstreak Buttons, the Trade 
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",
@@ -169,6 +171,7 @@ test("classic backpack.tf /classifieds page loads Killstreak Buttons, the Trade 
     "Effect Category Filter",
     "Spell Filter Toggle (old UI)",
     "Strange Filter Toggle (old UI)",
+    "Festivized Filter Toggle (old UI)",
     "Classifieds Search Filter",
   ]);
 });
@@ -180,6 +183,7 @@ test("classic backpack.tf page that's neither /stats nor /classifieds still load
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",
@@ -206,6 +210,7 @@ test("next.backpack.tf loads the Trade Offer Link Fix, the Marketplace.tf Button
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",
@@ -238,6 +243,7 @@ test("next.backpack.tf loads the Trade Offer Link Fix, the Marketplace.tf Button
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",
@@ -264,6 +270,7 @@ test("next.backpack.tf /classifieds page also loads the Spell Filter Toggle, Str
     "STNTrading.eu Button",
     "Marketplace.tf Button",
     "Mannco.store Button",
+    "Steam Market Button",
     "Gladiator.tf Button",
     "PriceDB.io Button",
     "posts.tf Button",

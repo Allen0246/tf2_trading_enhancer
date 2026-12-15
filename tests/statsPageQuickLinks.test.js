@@ -315,7 +315,7 @@ function getQuickLink(label) {
   return getQuickLinks().find((link) => link.textContent === label) || null;
 }
 
-test("adds snapshot, stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, pricedb.io, and posts.tf buttons for a plain Unique item", async () => {
+test("adds snapshot, stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, pricedb.io, posts.tf and Steam Market buttons for a plain Unique item", async () => {
   installGlobals({ href: "https://next.backpack.tf/stats?item=Rocket+Launcher&quality=Unique", sku: "205;6" });
   const { card } = buildItemInfoCard();
   global.document = makeDocument([card]);
@@ -331,18 +331,19 @@ test("adds snapshot, stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, 
   assert.match(getQuickLink("marketplace.tf")?.href, /sterm=Rocket\+Launcher/);
   assert.equal(
     getQuickLink("mannco.store")?.href,
-    "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique&festivized=No+festivized&killstreak=No&warpaints=No+WarPaints"
+    "https://mannco.store/tf2?search=Rocket+Launcher&quality=Unique&killstreak=No&warpaints=No+WarPaints"
   );
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Rocket+Launcher");
   assert.equal(getQuickLink("pricedb.io")?.href, "https://pricedb.io/item/205%3B6");
   assert.match(getQuickLink("posts.tf")?.href, /^https:\/\/posts\.tf\/posts\/search\/results\?q=/);
-  assert.equal(getQuickLinks().length, 7);
+  assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/Rocket%20Launcher");
+  assert.equal(getQuickLinks().length, 8);
 });
 
 // STN is unconditionally shown, unlike marketplace.tf/posts.tf/pricedb.io
 // (each of which can genuinely fail to resolve) - buildSteamMarketName
 // always produces SOME reasonable link off itemNameRaw alone, even when
-// classifiedsFilters itself came back null.
+// an Unusual's effect couldn't be resolved.
 test("the stntrading.eu button never disappears, even for an item outside this feature's schema/pricedb fixtures", async () => {
   installGlobals({ href: "https://next.backpack.tf/stats?item=Some+Unknown+Item&quality=Unique", sku: null });
   const { card } = buildItemInfoCard();
@@ -635,6 +636,38 @@ test("resolves an Australium item using the URL's own australium=true param, emb
 // itemNameRaw) - confirmed live: "/classifieds/snapshots/Strange%20
 // Professional%20Killstreak%20Australium%20Eyelander", the same full name
 // gladiator.tf/mannco.store already use, not some different shape.
+// Confirmed live: backpack.tf's own stats link for a Strange Vintage Camera
+// Beard is ?item=Camera Beard&quality=Vintage&elevatedQuality=Strange.
+test("REGRESSION: elevatedQuality=Strange keeps Strange in the links", async () => {
+  installGlobals({ href: "https://next.backpack.tf/stats?item=Camera%20Beard&quality=Vintage&elevatedQuality=Strange", sku: null });
+  const { card } = buildItemInfoCard();
+  global.document = makeDocument([card]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Strange+Vintage+Camera+Beard");
+  assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/Strange%20Vintage%20Camera%20Beard");
+  assert.equal(new URL(getQuickLink("marketplace.tf")?.href).searchParams.get("sstrange"), "1");
+});
+
+// Live report: next.backpack.tf's Non-Craftable Camera Beard page built
+// craftable links (craftable=false, as on a Kit's confirmed-live stats URL).
+test("REGRESSION: craftable=false builds Non-Craftable links", async () => {
+  for (const craftable of ["false", "0"]) {
+    installGlobals({ href: `https://next.backpack.tf/stats?item=Camera%20Beard&quality=Unique&craftable=${craftable}`, sku: null });
+    const { card } = buildItemInfoCard();
+    global.document = makeDocument([card]);
+
+    statsPageQuickLinks();
+    await flush();
+
+    assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Non-Craftable+Camera+Beard");
+    assert.equal(new URL(getQuickLink("marketplace.tf")?.href).searchParams.get("scraftable"), "0");
+    assert.match(getQuickLink("snapshot")?.href ?? "", /Non-Craftable%20Camera%20Beard$/);
+  }
+});
+
 test("snapshot uses the full quality+killstreak+Australium name for a non-Unusual item, unaffected by the effect-name substitution", async () => {
   installGlobals({ href: "https://next.backpack.tf/stats?item=Eyelander&quality=Strange&killstreakTier=3&australium=true", sku: null });
   const { card } = buildItemInfoCard();
@@ -802,4 +835,99 @@ test("shows the row right away with a loading pricedb.io slot, which is removed 
   } finally {
     globalThis.chrome.runtime.sendMessage = originalSendMessage;
   }
+});
+
+// Confirmed live: https://next.backpack.tf/stats?item=Sub%20Zero%20Suit&quality=Unique
+// shows "The Sub Zero Suit" in the card's <h2 class="m-0 mb-2">, and only
+// "/classifieds/snapshots/The%20Sub%20Zero%20Suit" has data.
+test("REGRESSION: the snapshot link keeps the 'The' the card heading shows", async () => {
+  installGlobals({ href: "https://next.backpack.tf/stats?item=Sub%20Zero%20Suit&quality=Unique" });
+  const { card, itemBlock } = buildItemInfoCard();
+  const heading = new FakeElement("h2");
+  heading.className = "m-0 mb-2";
+  heading.textContent = "The Sub Zero Suit";
+  itemBlock.appendChild(heading);
+  global.document = makeDocument([card]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("snapshot")?.href, "https://next.backpack.tf/classifieds/snapshots/The%20Sub%20Zero%20Suit");
+});
+
+// Seen live (2026-12-15, no key, reached through the site's own search): the
+// heading said "The Team Captain" but the snapshot showed the key hint. After
+// an in-app navigation the row could be built before the heading changed;
+// it now waits for the heading to show this item.
+test("REGRESSION: without a key, the row waits for a heading still showing the previous item, then takes its 'The'", async () => {
+  const originalGet = globalThis.chrome.storage.local.get;
+  globalThis.chrome.storage.local.get = async () => ({});
+  const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+  __resetSchemaCacheForTests();
+  try {
+    installGlobals({ href: "https://next.backpack.tf/stats?item=Team%20Captain&quality=Unique" });
+    const { card, itemBlock } = buildItemInfoCard();
+    const heading = new FakeElement("h2");
+    heading.className = "m-0 mb-2";
+    heading.textContent = "The Sub Zero Suit";
+    itemBlock.appendChild(heading);
+    global.document = makeDocument([card]);
+
+    statsPageQuickLinks();
+    await flush();
+    assert.equal(getQuickLinksRow(), null, "the row waits for the heading");
+
+    heading.textContent = "The Team Captain";
+    FakeMutationObserver.instances.forEach((observer) => observer.cb([]));
+    await flush();
+
+    const snapshot = getQuickLink("snapshot");
+    assert.equal(snapshot?.href, "https://next.backpack.tf/classifieds/snapshots/The%20Team%20Captain");
+    assert.equal(snapshot.dataset.tf2teNeedsKey, undefined);
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
+  }
+});
+
+// Same order as the item hover panel's own buttons (gladiator.tf, pricedb.io,
+// posts.tf, stntrading.eu, marketplace.tf, mannco.store), snapshot first.
+// The suggestion pages build their row with the same function.
+test("the row's buttons follow the hover panel's order, snapshot first", async () => {
+  installGlobals({ href: "https://next.backpack.tf/stats?item=Rocket+Launcher&quality=Unique", sku: "205;6" });
+  const { card } = buildItemInfoCard();
+  global.document = makeDocument([card]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  const labels = getQuickLinksRow().children.map((el) => el.textContent.trim());
+  assert.deepEqual(labels, ["snapshot", "gladiator.tf", "pricedb.io", "posts.tf", "stntrading.eu", "marketplace.tf", "mannco.store", "Steam Market"]);
+});
+
+test("a Non-Tradable item's row has no Steam Market button (it can't be on the Market)", async () => {
+  installGlobals({ href: "https://next.backpack.tf/stats?item=Rocket+Launcher&quality=Unique&tradable=0", sku: "205;6" });
+  const { card } = buildItemInfoCard();
+  global.document = makeDocument([card]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.ok(getQuickLink("mannco.store"));
+  assert.equal(getQuickLink("Steam Market"), null);
+});
+
+// Seen live (Nightcap, no key saved): the hover panel showed posts.tf's key
+// hint while this row just left posts.tf out.
+test("REGRESSION: with no Steam API key, posts.tf shows the key hint in the row instead of going missing", async () => {
+  installGlobals({ href: "https://next.backpack.tf/stats?item=Unknown+Widget&quality=Unique", sku: null });
+  const { card } = buildItemInfoCard();
+  global.document = makeDocument([card]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  const hint = getQuickLinksRow().children.find((el) => el.dataset.tf2teNeedsKey);
+  assert.ok(hint, "posts.tf's key hint is in the row");
+  assert.match(hint.title, /posts\.tf needs a Steam Web API key/);
 });

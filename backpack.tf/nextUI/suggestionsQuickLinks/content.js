@@ -34,19 +34,14 @@ this page has no unique card title to key off, and
 ".editor"/".bg-card-inset" alone are too generic to trust site-wide.
 */
 
-import { resolveStatsAndClassifieds, buildStnTradingHref, buildGladiatorHref } from "../../../utils/tf2StatsLinks/index.js";
-import { QUALITY_ID_BY_NAME } from "../../../utils/tf2Quality.js";
-import { buildMannStoreHref } from "../addMannStoreButton/content.js";
+import { resolveStatsAndClassifieds } from "../../../utils/tf2StatsLinks/index.js";
+import { linksFor, searchNameFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
 import {
   CONTROLS_WRAP_CLASS,
-  ROW_CLASS,
   ensureStyleInjected,
   resolveIdentityFromUrl,
-  buildSnapshotHref,
   resolveEffectNameById,
-  buildQuickLinkButton,
-  buildDisabledQuickLinkButton,
-  buildPricedbLoadingSlot,
+  buildQuickLinksRow,
   settlePricedbSlot,
 } from "../statsPageQuickLinks/content.js";
 
@@ -96,46 +91,27 @@ async function addSuggestionsQuickLinks() {
   const identity = resolveIdentityFromUrl();
   if (!identity) return;
 
-  const { itemName, qualityId, itemNameRaw, knownEffectId, killstreakTier, isAustralium } = identity;
+  const { itemNameRaw, knownEffectId, killstreakTier, isTradable } = identity;
 
   const knownEffectName = knownEffectId != null ? await resolveEffectNameById(knownEffectId) : null;
 
+  // This page shows no heading with the item's name (the stats page and a
+  // suggestion's own page do), and its URL drops an item's "The" ("All-
+  // Father", where backpack.tf shows "The All-Father"), so the resolver asks
+  // the schema; without a Steam API key the snapshot button asks for one.
   const resolved = await resolveStatsAndClassifieds(itemNameRaw, { knownEffectName, knownEffectId, knownKillstreakTier: killstreakTier });
 
   // The URL may have moved on again while the above was in flight - see
   // this function's own header note.
   if (window.location.href !== signature) return;
 
-  // Same gladiator.tf/pricedb.io display-name distinction ../statsPageQuickLinks/
-  // content.js's own addStatsPageQuickLinks documents - see that function's
-  // own note.
-  const searchDisplayName =
-    qualityId === QUALITY_ID_BY_NAME.Unusual && knownEffectName ? itemNameRaw.replace(/^Unusual\s+/, `${knownEffectName} `) : itemNameRaw;
-
-  const buttons = [];
-  // First in the row. Same effect-name-substituted searchDisplayName
-  // gladiator.tf/pricedb.io use below (not itemNameRaw's own literal
-  // "Unusual" word) - confirmed live:
-  // "/classifieds/snapshots/Orbiting%20Planets%20Train%20of%20Thought", not
-  // "...Unusual%20Train...".
-  buttons.push(["snapshot", buildSnapshotHref(searchDisplayName)]);
-  buttons.push(["stntrading.eu", buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters)]);
-  if (resolved.marketplaceHref) buttons.push(["marketplace.tf", resolved.marketplaceHref]);
-  buttons.push(["mannco.store", buildMannStoreHref(itemName, qualityId, { killstreakTier, isAustralium, knownEffectName })]);
-  buttons.push(["gladiator.tf", buildGladiatorHref(searchDisplayName)]);
-  // Loading slot, settled after the row is on the page (settlePricedbSlot).
-  buttons.push(["pricedb.io", null, "loading"]);
-  if (resolved.postsTfHref) buttons.push(["posts.tf", resolved.postsTfHref]);
+  // pricedb.io searches by the item's community name ("{Effect} {Item}" for
+  // an Unusual, see the link catalogue).
+  const searchDisplayName = searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB);
 
   ensureStyleInjected();
 
-  const row = document.createElement("div");
-  row.className = ROW_CLASS;
-  let pricedbSlot = null;
-  buttons.forEach(([label, href, state]) => {
-    const el = state === "loading" ? (pricedbSlot = buildPricedbLoadingSlot()) : href ? buildQuickLinkButton(label, href) : buildDisabledQuickLinkButton(label);
-    row.appendChild(el);
-  });
+  const { row, pricedbSlot } = await buildQuickLinksRow(resolved.itemIdentity, { isTradable });
 
   const wrap = document.createElement("div");
   wrap.className = CONTROLS_WRAP_CLASS;

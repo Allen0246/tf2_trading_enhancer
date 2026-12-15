@@ -8,21 +8,20 @@ import { QUALITY_COLOR_BY_NAME } from "../../utils/tf2Quality.js";
 import { detectItemShape } from "./itemShape.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
-import { hasSteamApiKey } from "../../utils/tf2Schema.js";
-import { POSTS_TF_KEY_HINT_TITLE, retryAtFromNow } from "../../utils/linkButtonStates.js";
+import { hasSteamApiKey, getItemDefindex } from "../../utils/tf2Schema.js";
 import {
-  buildStatsLinks,
-  buildClassifiedsHref,
-  buildNextClassifiedsHref,
-  buildSteamMarketName,
-  buildSteamMarketHref,
-  buildMarketplaceHref,
-  buildStnTradingHref,
-  buildMannStoreHref,
-  buildPostsTfLink,
-  postsTfCoversItemType,
-} from "./links.js";
-import { buildGladiatorHref } from "../../utils/tf2StatsLinks/index.js";
+  POSTS_TF_KEY_HINT_TITLE,
+  STEAM_MARKET_KEY_HINT_TITLE,
+  STN_KEY_HINT_TITLE,
+  GLADIATOR_KEY_HINT_TITLE,
+  STATS_KEY_HINT_LABEL,
+  STATS_KEY_HINT_TITLE,
+  retryAtFromNow,
+} from "../../utils/linkButtonStates.js";
+import { buildSteamMarketName } from "./links.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, needsKeyFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
+import { schemaNameOf } from "../../utils/tf2StatsLinks/itemIdentity.js";
+import { itemIdentityFromShape } from "./itemIdentity.js";
 
 /*
 @typedef {object} ItemDetails
@@ -39,14 +38,14 @@ import { buildGladiatorHref } from "../../utils/tf2StatsLinks/index.js";
 @property {?string} paintName - Paint name, or null
 @property {?string} paintColor - the paint's own hex color, or null
 @property {boolean} isUncraft - whether the item is Non-Craftable
-@property {Array<{label: string, href: string}>} links - main action buttons (stats/gladiator.tf/marketplace.tf/mannco.store/stntrading.eu/Steam Market) - neither pricedb.io nor posts.tf is included yet, see pricedbPromise/postsTfPromise below
+@property {Array<{label: string, href: string, effectUnknown?: boolean}>} links - main action buttons (stats/gladiator.tf/marketplace.tf/mannco.store/stntrading.eu/Steam Market) - neither pricedb.io nor posts.tf is included yet, see pricedbPromise/postsTfPromise below
 @property {Promise<{href: ?string, rateLimited: boolean, retryAt: ?number}>} pricedbPromise - resolves to the pricedb.io href (or null) plus whether a null href means "rate limited" rather than "no listing", and when a rate-limited lookup may retry - splice in via insertPricedbLink/insertPricedbRateLimited/insertPricedbPlaceholder
 @property {function(): Promise<{href: ?string, rateLimited: boolean, retryAt: ?number}>} lookupPricedb - runs the same pricedb.io lookup again, for the rate-limit countdown's retry
-@property {Promise<{href: ?string, needsKey: boolean}>} postsTfPromise - resolves to the posts.tf href (or null) plus whether a null href is only because no Steam Web API key is saved - splice in via insertPostsTfResult/insertPostsTfPlaceholder
-@property {boolean} postsTfApplies - whether posts.tf covers this item type at all (postsTfCoversItemType) - only reserve/splice a slot for it when true
-@property {boolean} statsUnresolved - shape.statsUnresolved, passed through for insertPostsTfResult's own redundant-prompt check
-@property {string} classifiedsHref - classic backpack.tf classifieds search URL
-@property {string} nextClassifiedsHref - next.backpack.tf classifieds search URL
+@property {Promise<{href: ?string, needsKey: boolean, effectUnknown: boolean}>} postsTfPromise - resolves to the posts.tf href (or null), whether a null href is only because no Steam Web API key is saved, and whether the link searches every Unusual effect - splice in via insertPostsTfResult/insertPostsTfPlaceholder
+@property {boolean} postsTfApplies - whether posts.tf covers this item at all (the link catalogue's posts.tf rule) - only reserve/splice a slot for it when true
+@property {boolean} statsUnresolved - whether the stats key prompt shows, for insertPostsTfResult's own redundant-prompt check
+@property {{href: ?string, effectUnknown: boolean}} classifieds - classic backpack.tf classifieds search, and whether it searches every Unusual effect
+@property {{href: ?string, effectUnknown: boolean}} nextClassifieds - the same for next.backpack.tf
 */
 
 /*
@@ -61,18 +60,16 @@ link/URL the item card shows, from its hovered DOM element and tooltip name.
 export async function resolveItemDetails(name, itemEl) {
   const shape = await detectItemShape(name, itemEl);
 
-  // Sheen/Killstreaker filtering is user-toggleable: linkShape (fed to the
-  // link builders) drops them when disabled, while `shape` keeps them for the
-  // card's display lines. Killstreak tier is unaffected.
+  // Sheen/Killstreaker filtering is user-toggleable; the card's display
+  // lines keep them either way. Killstreak tier is unaffected.
   const sheenKillstreakerFilterEnabled = await isSheenKillstreakerFilterEnabled();
-  const linkShape = sheenKillstreakerFilterEnabled
-    ? shape
-    : { ...shape, sheenId: null, killstreakerId: null, sheenName: null, killstreakerName: null };
 
-  // Builders that never read sheen/killstreaker use the unfiltered shape.
   const steamMarketName = buildSteamMarketName(shape);
-  const steamMarketHref = buildSteamMarketHref(linkShape, steamMarketName);
-  const stnTradingHref = buildStnTradingHref(shape, steamMarketName);
+  // The identity keeps sheen/killstreaker as facts; the link catalogue
+  // applies the setting.
+  const itemIdentity = itemIdentityFromShape(shape);
+  const filteredLinks = linksFor(itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled });
+  const marketplaceHref = hrefFor(filteredLinks, DESTINATIONS.MARKETPLACE);
 
   // steamMarketName is the full quality+festive+killstreak+item name, so it
   // doubles as the display name. Decorated Weapons rebuild the full in-game
@@ -85,9 +82,8 @@ export async function resolveItemDetails(name, itemEl) {
     shape.weaponName && shape.skinName && shape.wearName
       ? `${shape.skinQualityName ? `${shape.skinQualityName} ` : ""}${shape.skinHasUnusualEffect ? "★Unusual " : ""}${shape.skinName} ${shape.weaponName} (${shape.wearName})`
       : null;
-  // A Taunt Unusualifier keeps its plain "Unusual Unusualifier" here, so
-  // gladiator.tf/pricedb.io search for every Unusualifier (neither can
-  // filter by target); the title adds the taunt below.
+  // A Taunt Unusualifier keeps its plain "Unusual Unusualifier" here; the
+  // title adds the taunt below.
   const fullDisplayName =
     shape.isDecoratedWeapon && decoratedWeaponDisplayName
       ? decoratedWeaponDisplayName
@@ -95,26 +91,30 @@ export async function resolveItemDetails(name, itemEl) {
       ? `${shape.qualityName} ${shape.baseName}`
       : steamMarketName;
 
-  // gladiator.tf/pricedb.io use the trading community's "{Effect} {Item}"
-  // Unusual naming (e.g. "Purple Energy Team Captain") rather than Steam's
-  // "Unusual {Item}". Keeps "Unusual " when the effect is unknown.
-  const searchDisplayName =
-    shape.qualityName === "Unusual" && shape.unusualEffectName
-      ? fullDisplayName.replace(/^Unusual\s+/, `${shape.unusualEffectName} `)
-      : fullDisplayName;
-
-  const gladiatorHref = buildGladiatorHref(searchDisplayName);
-  // buildPostsTfLink needs a schema defindex lookup, so it is started here
-  // without being awaited; itemCard.js shows a placeholder and splices in
-  // the result (or a "set up your key" prompt) when it settles. See #132.
-  const postsTfApplies = postsTfCoversItemType(shape);
-  const postsTfPromise = (postsTfApplies ? buildPostsTfLink(shape) : Promise.resolve(null)).then(async (href) => ({
-    href,
-    // Only a missing key is worth a hint; with a key saved, an unresolved
-    // item (e.g. brand-new) wouldn't be fixed by adding one.
-    needsKey: !href && postsTfApplies && !(await hasSteamApiKey()),
-  }));
-  const mannStoreHref = buildMannStoreHref(linkShape);
+  // gladiator.tf/pricedb.io go by the item's community name from the link
+  // catalogue ("{Effect} {Item}" for an Unusual, e.g. "Purple Energy Team
+  // Captain"). Keeps "Unusual " when the effect is unknown.
+  const searchDisplayName = searchNameFor(linksFor(itemIdentity), DESTINATIONS.PRICEDB);
+  // posts.tf's link needs the item's defindex (a schema lookup), so the
+  // lookup is started here without being awaited; itemCard.js shows a
+  // placeholder and splices in the result (or a "set up your key" prompt)
+  // when it settles. See #132. Before the lookup the identity has no
+  // defindex, so the catalogue says "needs a key" exactly for the items
+  // posts.tf covers.
+  const postsTfApplies = needsKeyFor(linksFor(itemIdentity), DESTINATIONS.POSTS_TF);
+  const postsTfPromise = (postsTfApplies ? getItemDefindex(schemaNameOf(itemIdentity)) : Promise.resolve(null)).then(async (defindex) => {
+    const postsTfLinks = linksFor({ ...itemIdentity, defindex });
+    return {
+      href: hrefFor(postsTfLinks, DESTINATIONS.POSTS_TF),
+      // Only a missing key is worth a hint; with a key saved, an unresolved
+      // item (e.g. brand-new) wouldn't be fixed by adding one.
+      needsKey: needsKeyFor(postsTfLinks, DESTINATIONS.POSTS_TF) && !(await hasSteamApiKey()),
+      effectUnknown: effectUnknownFor(postsTfLinks, DESTINATIONS.POSTS_TF),
+    };
+  });
+  // From the full shape: the identity keeps sheen/killstreaker as facts and
+  // the link catalogue applies the setting.
+  const mannStoreHref = hrefFor(linksFor(itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.MANNCO_STORE);
 
   // pricedb.io's /api/search is a per-item network round trip, likewise
   // started without being awaited. searchDisplayName keeps a Taunt's
@@ -133,24 +133,63 @@ export async function resolveItemDetails(name, itemEl) {
   // their own - the /buy/weapons page is exactly that case, so skip the
   // button there.
   const isPlainWeaponsPage = window.location.pathname.startsWith("/buy/weapons");
+  // The stats links come from the link catalogue. One key prompt stands in
+  // for whatever a missing Steam Web API key blocks (it covers posts.tf too,
+  // see insertPostsTfResult): a stats link's target number (both stats pages
+  // need the same one) or a skin's weapon (without it the skin isn't
+  // recognized as one, so its stats links would be wrong and are left out).
+  // An Unusual whose effect number isn't known keeps its stats and
+  // classifieds links, each searching every effect and marked so.
+  const statsLinks = linksFor(itemIdentity);
+  const skinUnresolved = shape.isDecoratedWeapon && shape.skinWeaponUnresolved;
+  const statsNeedKey = skinUnresolved || needsKeyFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS);
+  const statsEntries = skinUnresolved
+    ? []
+    : [
+        ["next.backpack.tf stats", DESTINATIONS.NEXT_BACKPACK_TF_STATS],
+        ["backpack.tf stats", DESTINATIONS.BACKPACK_TF_STATS],
+      ]
+        .map(([label, destination]) => ({ label, href: hrefFor(statsLinks, destination), effectUnknown: effectUnknownFor(statsLinks, destination) }))
+        .filter(({ href }) => href);
+  // A destination that needs a lookup (the catalogue's "needs a key") gets
+  // the key hint when no key is saved, and is left out when one is: then a
+  // key wouldn't help (an Unusualifier whose taunt icon isn't in the schema).
+  // Read only when one of them needs it (rare), not for every card.
+  const keyAwareLinks = [linksFor(itemIdentity), filteredLinks];
+  const keyAwareDestinations = [DESTINATIONS.GLADIATOR, DESTINATIONS.STN_TRADING, DESTINATIONS.STEAM_MARKET];
+  const anyNeedsKey = keyAwareLinks.some((l) => keyAwareDestinations.some((d) => needsKeyFor(l, d)));
+  const hasKey = anyNeedsKey ? await hasSteamApiKey() : true;
+  const linkOrKeyHint = (label, links, destination, keyHintTitle, extra = {}) => {
+    if (needsKeyFor(links, destination)) return hasKey ? [] : [{ label, href: null, needsKey: true, title: keyHintTitle }];
+    const href = hrefFor(links, destination);
+    return href ? [{ label, href, ...extra }] : [];
+  };
   const links = [
-    ...buildStatsLinks(shape),
+    ...(statsNeedKey ? [{ label: STATS_KEY_HINT_LABEL, href: null, needsKey: true, title: STATS_KEY_HINT_TITLE }] : []),
+    ...statsEntries,
     // Same row order as steamcommunity.com/itemQuickLinks. pricedb.io and
     // posts.tf are spliced in after gladiator.tf later (insertPricedbLink/
     // insertPostsTfResult). mannco.store is only added when it resolved.
-    { label: "gladiator.tf", href: gladiatorHref },
-    { label: "marketplace.tf", href: buildMarketplaceHref(linkShape) },
+    ...linkOrKeyHint("gladiator.tf", linksFor(itemIdentity), DESTINATIONS.GLADIATOR, GLADIATOR_KEY_HINT_TITLE),
+    { label: "marketplace.tf", href: marketplaceHref, effectUnknown: effectUnknownFor(filteredLinks, DESTINATIONS.MARKETPLACE) },
     ...(mannStoreHref ? [{ label: "mannco.store", href: mannStoreHref }] : []),
     // Right before Steam Market, and kept on /buy/weapons too: only Steam
     // Market lacks plain-weapon listings.
-    { label: "stntrading.eu", href: stnTradingHref },
-    ...(isPlainWeaponsPage ? [] : [{ label: "Steam Market", href: steamMarketHref }]),
+    ...linkOrKeyHint("stntrading.eu", linksFor(itemIdentity), DESTINATIONS.STN_TRADING, STN_KEY_HINT_TITLE),
+    // A bare name the schema couldn't settle "The" for gets the key hint.
+    ...(isPlainWeaponsPage ? [] : linkOrKeyHint("Steam Market", filteredLinks, DESTINATIONS.STEAM_MARKET, STEAM_MARKET_KEY_HINT_TITLE)),
   ];
 
   // The title drops "Unusual " (the purple color and the Effect line already
-  // say it); steamMarketName keeps it, as Steam's market_hash_name requires.
-  const titleName = shape.qualityName === "Unusual" ? fullDisplayName.replace(/^Unusual\s+/, "") : fullDisplayName;
-  const displayName = shape.isUnusualifier ? `${titleName} (${shape.unusualifierTargetName})` : titleName;
+  // say it), and the "Strange " a Strange-tracking one's market name has in
+  // front of it (a War Paint's market name has only that); steamMarketName
+  // keeps both, as Steam's market_hash_name requires. A skinned weapon's own
+  // display name is left as it is.
+  const titleName =
+    shape.qualityName === "Unusual" && fullDisplayName !== decoratedWeaponDisplayName
+      ? fullDisplayName.replace(/^(?:Strange\s+)?(?:Unusual\s+)?/, "")
+      : fullDisplayName;
+  const displayName = shape.isUnusualifier && shape.unusualifierTargetName ? `${titleName} (${shape.unusualifierTargetName})` : titleName;
   const skinLabel = shape.isDecoratedWeapon && shape.skinName && shape.wearName ? `${shape.skinName} (${shape.wearName})` : null;
   // Unusual outranks every other quality color for the title - a Strange
   // Decorated Weapon whose skin carries an Unusual effect is shown in
@@ -182,10 +221,15 @@ export async function resolveItemDetails(name, itemEl) {
     lookupPricedb,
     postsTfPromise,
     postsTfApplies,
-    statsUnresolved: shape.statsUnresolved,
-    classifiedsHref: buildClassifiedsHref(linkShape),
-    nextClassifiedsHref: buildNextClassifiedsHref(linkShape),
+    statsUnresolved: statsNeedKey,
+    // Shown paired with their stats button (itemCard.js).
+    classifieds: classifiedsEntry(filteredLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    nextClassifieds: classifiedsEntry(filteredLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
   };
+}
+
+function classifiedsEntry(links, destination) {
+  return { href: hrefFor(links, destination), effectUnknown: effectUnknownFor(links, destination) };
 }
 
 // The insertion point for pricedb.io and posts.tf: right after gladiator.tf.
@@ -250,13 +294,13 @@ real link, the compact "posts.tf + key" hint when only a missing Steam Web
 API key is in the way, or nothing. The hint is skipped when statsUnresolved
 is true, because the stats prompt already asks for the key (and covers
 posts.tf too).
-@param postsTfResult -> postsTfPromise's {href, needsKey}
-@param statsUnresolved -> resolveItemDetails.js's own exposed shape.statsUnresolved
+@param postsTfResult -> postsTfPromise's {href, needsKey, effectUnknown}
+@param statsUnresolved -> resolveItemDetails's statsUnresolved (the stats key prompt shows)
 */
-export function insertPostsTfResult(links, { href, needsKey }, statsUnresolved) {
+export function insertPostsTfResult(links, { href, needsKey, effectUnknown = false }, statsUnresolved) {
   const insertAt = afterGladiatorIndex(links);
   if (href) {
-    return [...links.slice(0, insertAt), { label: "posts.tf", href }, ...links.slice(insertAt)];
+    return [...links.slice(0, insertAt), { label: "posts.tf", href, effectUnknown }, ...links.slice(insertAt)];
   }
   if (needsKey && !statsUnresolved) {
     return [

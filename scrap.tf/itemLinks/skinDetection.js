@@ -4,7 +4,6 @@ applied to a weapon) and standalone War Paint tools. See detectSkin.
 */
 import { getItemNameByDefindex } from "../../utils/tf2Schema.js";
 import { getTextureId, getSkinNameByTextureId, findSkinNamePrefix, WEAR_TIER_IDS, WEAR_TIER_NAMES_BY_ID } from "../../utils/warpaints.js";
-import { QUALITY_ID_BY_NAME } from "../../utils/tf2Quality.js";
 import { getUnusualEffectName } from "./tooltipData.js";
 
 // Every Wear Tier name, used to build the "(Wear Tier)" name-suffix regex below.
@@ -216,16 +215,9 @@ export async function detectSkin(name, itemEl, qualityName, unusualEffectName) {
   // for these params, but Unusual outranks Strange as a Valve quality, as
   // confirmed for Decorated Weapons).
   const warPaintToolQuality = qualityName === "Unusual" ? "Unusual" : qualityName === "Strange" ? "Strange" : "Decorated Weapon";
-  const warPaintToolQualityId = String(QUALITY_ID_BY_NAME[warPaintToolQuality]);
 
-  // Decorated Weapon (skin)/War Paint tool classifieds filtering - used by
-  // both sites' classifieds links in links.js. Classic backpack.tf's shape
-  // (same as utils/tf2StatsLinks/decoratedWeapon.js's
-  // buildDecoratedWeaponClassifiedsLink) uses texture/wear as numeric ids AND
-  // texture_name/wear_tier as a second, seemingly redundant pair
-  // (texture_name is the literal skin name, wear_tier duplicates wear's
-  // numeric value under a different key) - unusual, but that's what was
-  // confirmed live, so replicated as-is. Some Decorated Weapons' own display
+  // The skin's paint kit number, for the item identity (the link catalogue's
+  // classifieds and marketplace.tf searches filter by it). Some Decorated Weapons' own display
   // name duplicates part of the weapon name into what looks like the skin
   // descriptor (e.g. "Calavera Canvas Claidheamh Mor" baked into skinName,
   // even though the skin's own real name in warpaints.json is just "Calavera
@@ -239,9 +231,7 @@ export async function detectSkin(name, itemEl, qualityName, unusualEffectName) {
     const canonicalSkinName = await findSkinNamePrefix(skinName);
     if (canonicalSkinName) textureId = await getTextureId(canonicalSkinName);
   }
-  const wearTierId = isDecoratedWeapon && wearName ? WEAR_TIER_IDS[wearName] : null;
-  // War Paint tool texture id, for next.backpack.tf; classic backpack.tf
-  // uses the literal texture name (texture_name) instead.
+  // The War Paint's paint kit number, likewise.
   const warPaintToolTextureId = isWarPaintTool ? await getTextureId(warPaintToolSkinName) : null;
 
   return {
@@ -253,7 +243,6 @@ export async function detectSkin(name, itemEl, qualityName, unusualEffectName) {
     warPaintToolSkinName,
     warPaintToolWearName,
     warPaintToolQuality,
-    warPaintToolQualityId,
     warPaintToolTextureId,
 
     isDecoratedWeapon,
@@ -264,6 +253,5 @@ export async function detectSkin(name, itemEl, qualityName, unusualEffectName) {
     skinWeaponUnresolved,
     skinHasUnusualEffect,
     textureId,
-    wearTierId,
   };
 }

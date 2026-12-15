@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spellFilterToggle } from "../backpack.tf/oldUI/spellFilterToggle/content.js";
+import { spellFilterToggle } from "../backpack.tf/classicUI/spellFilterToggle/content.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why
 // this repo hand-rolls rather than pulling in jsdom). Item/listing shapes
@@ -9,7 +9,7 @@ import { spellFilterToggle } from "../backpack.tf/oldUI/spellFilterToggle/conten
 // data-spell_1/2 reliability finding these fixtures are built to match.
 //
 // content.js now inserts its own button via the REAL
-// ../backpack.tf/oldUI/classifiedsControlsRow.js (imported relatively, not
+// ../backpack.tf/classicUI/classifiedsControlsRow.js (imported relatively, not
 // mocked here) rather than managing its own insertion chain - so this
 // file's own fake `document` only needs to satisfy THAT module's own
 // requirements (getElementById("ks-tier-nav")/createElement/a nav element

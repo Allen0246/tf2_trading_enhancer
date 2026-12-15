@@ -34,15 +34,14 @@ who'd be fine landing on a whole category page).
 Confirmed live gaps, not yet handled: Wear tier and Spell/Parts/Class/Type
 filters (not in any of the confirmed-live examples this was built from).
 
-A Killstreak Kit/Fabricator's anchor itemName is just "Kit"/"Fabricator"
-(see ../shared/tooltipItemDetails.js's isKillstreakToolName), so its search
-uses the tooltip title's full name instead, plus its fixed Sheen/
-Killstreaker - the same confirmed-live shape
-steamcommunity.com/shared/quickLinkButtons.js's buildMannStoreHref uses for
-those two item types.
+The link itself comes from the link catalogue
+(utils/tf2StatsLinks/linkCatalogue.js), from the item identity this file reads
+off the tooltip (itemIdentityFromTooltip).
 */
 
 import { buildTargetToolFullName } from "../../../utils/tf2StatsLinks/index.js";
+import { ITEM_KINDS } from "../../../utils/tf2StatsLinks/itemIdentity.js";
+import { linksFor, hrefFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
 import { QUALITY_NAME_BY_ID } from "../../../utils/tf2Quality.js";
 import { copyScopedStyleAttrs } from "../shared/vueScopedStyle.js";
 import { isSheenKillstreakerFilterEnabled } from "../../../utils/sheenKillstreakerFilterSetting.js";
@@ -58,10 +57,9 @@ import {
   killstreakTierFromAttributes,
 } from "../shared/tooltipItemDetails.js";
 
-// Cached - same reasoning ../../oldUI/addMannStoreButton/content.js's own
-// module-level cache documents (this file's own addMannStoreButtonTo/
-// buildMannStoreParams are both fully synchronous, and buildMannStoreHref is
-// also called directly by ../statsPageQuickLinks/content.js). Started by
+// Cached - same reasoning ../../classicUI/addMannStoreButton/content.js's own
+// module-level cache documents (this file's own addMannStoreButtonTo is fully
+// synchronous). Started by
 // addMannStoreButton() at feature start-up, never at module load, so a plain
 // import of this file stays side-effect-free.
 let sheenKillstreakerFilterEnabled = true;
@@ -84,45 +82,21 @@ const MANNSTORE_BUTTON_CLASS = "tf2te-mannco-store-button";
 // point (see this file's own header note on why).
 const MARKETPLACE_BUTTON_SELECTOR = ".tf2te-marketplace-tf-button";
 
-// Confirmed live against several real mannco.store/tf2 search URLs.
-const KILLSTREAK_PARAM_BY_TIER = {
-  0: "No",
-  1: "Killstreak",
-  2: "Specialized Killstreak",
-  3: "Professional Killstreak",
-};
-
 /*
-@description: Builds mannco.store's own filtered-search query string,
-confirmed live: every param is the exact display-name text mannco's own
-filter dropdowns show (spaces as "+", same URLSearchParams default encoding
-utils/tf2StatsLinks/index.js's buildGladiatorHref also relies on),
-not an id. search comes straight from the Classifieds anchor's own itemName
-param, already stripped of quality/killstreak-tier words - the exact same
-value every other button in this tooltip already reads (plus "Australium",
-re-added from the anchor's own australium=1 param - see below).
-
-quality/festivized/killstreak/warpaints are always set (even to their "none"
-value - "No festivized", "No", "No WarPaints") since this file always knows
-that state for certain from the tooltip's own scan, rather than leaving mannco
-to guess/include everything; sheen/killstreaker/paint/effect are only set
-when actually present, since "no value" isn't a confirmed-live param mannco
-accepts for those.
-
-targetItem (only ever set for a Strangifier/Chemistry Set - see
-buildTargetToolFullName) short-circuits all of the above entirely -
-the confirmed-live shape for one of these is a bare "search" param alone.
-
-ItemName never carries "Australium" as a literal word (the Classifieds
-anchor instead carries a separate "australium=1" boolean query param, with
-itemName staying completely bare, e.g. "Medi Gun"). Unlike marketplace.tf (a
-dedicated saustralium filter - see ../addMarketplaceButton/content.js's own
-matching fix), mannco.store has no such filter param at all, so the word has
-to be embedded directly into the "search" text itself instead - see
-isAustralium below.
-See #144.
+@description: next.backpack.tf's reader for the item identity (see
+docs/GLOSSARY.md): turns what the tooltip shows into the flat identity the
+link catalogue (utils/tf2StatsLinks/linkCatalogue.js) builds the mannco.store
+link from. itemName is the Classifieds anchor's own itemName param, already
+stripped of quality/killstreak words and of "Australium" (a separate
+australium=1 param, see #144). The tooltip always shows Festivized, so it is a
+known yes/no here.
+- A Killstreak Kit/Fabricator: the anchor's itemName is just "Kit"/
+  "Fabricator", so the tooltip title's full name is used (killstreakToolName).
+- A Strangifier/Chemistry Set: the anchor's own targetItem param (see #44).
+- A skinned weapon: quality Unique unless the anchor says Unusual or Strange
+  (its own "Decorated Weapon" quality is unknown to mannco.store).
 */
-function buildMannStoreParams({
+export function itemIdentityFromTooltip({
   itemName,
   qualityId,
   knownEffectName,
@@ -132,60 +106,52 @@ function buildMannStoreParams({
   knownPaintName,
   isFestivized,
   isAustralium,
+  isNonCraftable,
   killstreakTier,
   targetItem,
   killstreakToolName,
 }) {
-  ensureSheenKillstreakerFilterWatcher();
+  const qualityName = QUALITY_NAME_BY_ID[qualityId] ?? null;
+  const identity = {
+    kind: ITEM_KINDS.ITEM,
+    name: itemName,
+    fullName: itemName,
+    quality: qualityName,
+    effectName: knownEffectName || null,
+    effectNumber: null,
+    killstreakTier: killstreakTier ?? 0,
+    sheen: knownSheenName || null,
+    killstreaker: knownKillstreakerName || null,
+    paint: knownPaintName || null,
+    skin: null,
+    wear: null,
+    isAustralium: !!isAustralium,
+    isFestivized: !!isFestivized,
+    isNonCraftable: isNonCraftable ?? null,
+    crateSeries: null,
+    targetItem: null,
+  };
 
-  // A Kit/Fabricator searches by its full name (the anchor's itemName is just
-  // "Kit"/"Fabricator") plus its fixed Sheen/Killstreaker - see this file's
-  // header note.
   if (killstreakToolName) {
-    const params = new URLSearchParams({ search: killstreakToolName });
-    if (sheenKillstreakerFilterEnabled && knownSheenName) params.set("sheen", knownSheenName);
-    if (sheenKillstreakerFilterEnabled && knownKillstreakerName) params.set("killstreaker", knownKillstreakerName);
-    return params;
+    const kind = /\bFabricator$/i.test(killstreakToolName) ? ITEM_KINDS.FABRICATOR : ITEM_KINDS.KILLSTREAK_KIT;
+    return { ...identity, kind, name: killstreakToolName, fullName: killstreakToolName };
   }
-
   if (targetItem) {
-    // A target tool searches mannco.store by its full name alone (e.g.
-    // ?search=Professor+Speks+Strangifier+Chemistry+Set), with the target
-    // read from the Classifieds anchor's own "targetItem" param. See #44.
-    return new URLSearchParams({ search: buildTargetToolFullName(itemName, targetItem) });
+    return { ...identity, kind: ITEM_KINDS.TARGET_TOOL, fullName: buildTargetToolFullName(itemName, targetItem), targetItem, quality: "Unique" };
   }
-
-  const params = new URLSearchParams();
-  params.set("search", `${isAustralium ? "Australium " : ""}${itemName}`);
-
-  const qualityName = QUALITY_NAME_BY_ID[qualityId];
-  if (qualityName) params.set("quality", qualityName);
-
-  params.set("festivized", isFestivized ? "Festivized" : "No festivized");
-  params.set("killstreak", KILLSTREAK_PARAM_BY_TIER[killstreakTier] ?? "No");
-  params.set("warpaints", knownSkinName || "No WarPaints");
-
-  if (sheenKillstreakerFilterEnabled && knownSheenName) params.set("sheen", knownSheenName);
-  if (sheenKillstreakerFilterEnabled && knownKillstreakerName) params.set("killstreaker", knownKillstreakerName);
-  // Never applied for an Unusual - what makes an Unusual worth finding is its
-  // effect, not whichever paint (if any) happens to be applied, and filtering
-  // by both together risks eliminating results a user actually wants. Same
-  // exclusion rule utils/tf2StatsLinks/index.js's own
-  // resolveClassifiedsFilters already enforces for marketplace.tf's own
-  // spaint[] filter (see its classicPaintId note).
-  if (knownPaintName && QUALITY_NAME_BY_ID[qualityId] !== "Unusual") params.set("paint", knownPaintName);
-  if (knownEffectName) params.set("effect", knownEffectName);
-
-  return params;
+  if (knownSkinName) {
+    const quality = qualityName === "Unusual" || qualityName === "Strange" ? qualityName : "Unique";
+    return { ...identity, kind: ITEM_KINDS.DECORATED_WEAPON, skin: knownSkinName, quality, isAustralium: false };
+  }
+  return identity;
 }
 
-// Exported - backpack.tf/nextUI/statsPageQuickLinks/content.js reuses this
-// exact builder for the /stats page's own quick-links row - already a pure
-// function of already-known values, nothing tied to this file's own
-// tooltip-scraping context.
+// The mannco.store link for one tooltip's item, with the popup's
+// sheen/killstreaker setting applied by the link catalogue.
 export function buildMannStoreHref(itemName, qualityId, attrs) {
-  const params = buildMannStoreParams({ itemName, qualityId, ...attrs });
-  return `https://mannco.store/tf2?${params.toString()}`;
+  ensureSheenKillstreakerFilterWatcher();
+  const identity = itemIdentityFromTooltip({ itemName, qualityId, ...attrs });
+  return hrefFor(linksFor(identity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.MANNCO_STORE);
 }
 
 function findMarketplaceButton(classifiedsAnchor) {
@@ -238,7 +204,7 @@ may not exist yet on the very first scan.
 */
 function addMannStoreButtonTo(classifiedsAnchor) {
   const href = classifiedsAnchor.getAttribute("href");
-  const { itemName, qualityId, targetItem, isAustralium } = readClassifiedsAnchorParams(classifiedsAnchor);
+  const { itemName, qualityId, targetItem, isAustralium, isNonCraftable } = readClassifiedsAnchorParams(classifiedsAnchor);
   if (!itemName) return;
 
   const knownEffectName = findKnownEffectName(classifiedsAnchor);
@@ -280,6 +246,7 @@ function addMannStoreButtonTo(classifiedsAnchor) {
     knownPaintName,
     isFestivized,
     isAustralium,
+    isNonCraftable,
     killstreakTier,
     targetItem,
     killstreakToolName,
@@ -329,7 +296,7 @@ function handleAddedNode(node) {
 
 export function addMannStoreButton() {
   // Started at feature start-up, not only lazily on the first button build -
-  // see ../../oldUI/addMannStoreButton/content.js's own addMannStoreButton
+  // see ../../classicUI/addMannStoreButton/content.js's own addMannStoreButton
   // note (the first tooltip on every page load ignored a filter turned off).
   ensureSheenKillstreakerFilterWatcher();
   scan(document);

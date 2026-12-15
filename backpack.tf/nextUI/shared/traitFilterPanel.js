@@ -15,12 +15,22 @@ funnel panel's options never have, the one reliable way to tell the two
 near-identical panels apart. A checked option has aria-selected="true"
 (confirmed live) and is toggled by a real .click() on the <li>. Every panel
 has its own ".p-multiselect-close" button, used to close it again.
+
+What a filter currently applies is read from the column itself, without
+opening it (readSelectedTraitValues): its .p-multiselect-label shows one
+chip per chosen value, each with a ".special-attribute__name" holding the
+value's name ("No War Paint", "Specialized"), or carries "p-placeholder"
+(showing the column's own name) when nothing is chosen. Confirmed live
+2026-12-13. The page address isn't used for this: not every filter puts
+itself in the URL.
 */
 
 const ADD_FILTERS_BUTTON_SELECTOR = 'button[content="Add filters"], button[content="Add more filters"]';
 const TRAIT_FILTER_SELECTOR = ".trait-filter";
 const PANEL_SELECTOR = ".p-multiselect-panel";
 const PANEL_CLOSE_SELECTOR = ".p-multiselect-close";
+const COLUMN_LABEL_SELECTOR = ".p-multiselect-label";
+const CHIP_NAME_SELECTOR = ".special-attribute__name";
 
 async function waitFor(conditionFn, { timeoutMs = 1500, pollMs = 50 } = {}) {
   const start = Date.now();
@@ -58,6 +68,43 @@ function findCategoryOption(panel, label) {
 
 export function isChecked(li) {
   return li?.getAttribute("aria-selected") === "true";
+}
+
+/*
+@description: The names of every value chosen in any filter column right now
+(see this file's own header note), e.g. {"Strange", "No War Paint",
+"Specialized"}.
+@returns {Set<string>}
+*/
+export function readSelectedTraitValues() {
+  const values = new Set();
+  for (const column of document.querySelectorAll(TRAIT_FILTER_SELECTOR)) {
+    const label = column.querySelector?.(COLUMN_LABEL_SELECTOR);
+    if (!label || label.classList?.contains("p-placeholder")) continue;
+    for (const chip of label.querySelectorAll?.(CHIP_NAME_SELECTOR) || []) {
+      const name = chip.textContent.trim();
+      if (name) values.add(name);
+    }
+  }
+  return values;
+}
+
+/*
+@description: Makes the open panel's option for label checked or unchecked,
+then waits until the panel shows it so. next.backpack.tf applies a filter
+change a moment after the click, and a second click before then works from
+the old selection: two tier clicks in a row left both tiers ticked (seen
+live). So each change is finished before the next one starts. The panel is
+looked up again on every check, as the site may redraw it.
+@returns {Promise<boolean>} whether the option ended up as wanted.
+*/
+export async function setOptionChecked(label, wanted) {
+  const currentOption = () => findTraitValueOption(document.querySelector(PANEL_SELECTOR), label);
+  const option = currentOption();
+  if (!option) return false;
+  if (isChecked(option) === wanted) return true;
+  option.click();
+  return Boolean(await waitFor(() => isChecked(currentOption()) === wanted));
 }
 
 /*

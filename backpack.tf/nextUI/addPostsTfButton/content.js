@@ -15,27 +15,13 @@ button and insert afterend" mechanism follows
 own header note for why anchoring off an existing button, rather than
 building a standalone row, is safe here).
 
-posts.tf's own search schema was reverse-engineered live (see
-utils/tf2StatsLinks/index.js's own buildPostsTfLink for the full write-up)
-and needs a real Valve defindex, unlike every other button in this file's
-sibling folders - resolveStatsAndClassifieds already resolves that via
-getItemDefindex and returns it as postsTfHref, so this file only has to
-read the same known attributes off the tooltip addMarketplaceButton already
-reads and hand them to that one shared call - no separate resolution logic
-of its own.
-
-SCOPE: generic items only (plain/painted/Unusual/Killstreak/Spelled),
-Kits/Fabricators/War Paint tools/Decorated Weapons (skins)/Strangifier
-Chemistry Sets all resolve postsTfHref to null for now (see
-buildPostsTfLink's own note), so this button simply doesn't appear for
-those item types. Same "not built yet" scope gap
-addMannStoreButton/content.js's own buildMannStoreHref already documents
-for a similar set of types.
-
-A plain Strangifier is NOT in that list - see utils/tf2StatsLinks/index.js's
-own buildPostsTfLink note (see #2) - so it falls through to the plain-item
-branch and resolves a real (generic, not target-filtered) posts.tf link,
-same as any other plain item.
+The link comes from the link catalogue (utils/tf2StatsLinks/linkCatalogue.js,
+its posts.tf section has the search format and which items get a link):
+this file reads the same known attributes off the tooltip
+addMarketplaceButton already reads and hands them to
+resolveStatsAndClassifieds, which also looks up the item's defindex. No link
+for an item posts.tf doesn't cover, so no button; the catalogue's "needs a
+key" state becomes the key-hint button when no key is saved.
 
 Two details matter for an Unusual Taunt (see #145). pricedb.io's own
 (text-search-based) button can be missing for an item this file's
@@ -49,7 +35,8 @@ the Classifieds anchor's own "particle" param as knownEffectId.
 
 import { resolveStatsAndClassifieds } from "../../../utils/tf2StatsLinks/index.js";
 import { copyScopedStyleAttrs } from "../shared/vueScopedStyle.js";
-import { postsTfNeedsApiKey, applyPostsTfKeyHint, clearPostsTfKeyHint } from "../../../utils/linkButtonStates.js";
+import { linksFor, hrefFor, effectUnknownFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
+import { postsTfNeedsApiKey, applyPostsTfKeyHint, clearPostsTfKeyHint, applyEffectUnknownHint } from "../../../utils/linkButtonStates.js";
 import {
   CLASSIFIEDS_BUTTON_SELECTOR,
   findTooltipRoot,
@@ -133,7 +120,7 @@ function findExistingPostsTfButton(classifiedsAnchor) {
 async function addPostsTfButtonTo(classifiedsAnchor) {
   // knownEffectId: an Unusual Taunt's tooltip has no "/effects/" row, so its
   // effect only comes from the anchor's own "particle" param (see #145).
-  const { itemName, qualityId, isAustralium, knownEffectId } = readClassifiedsAnchorParams(classifiedsAnchor);
+  const { itemName, qualityId, isAustralium, knownEffectId, isStrangeElevated, isNonCraftable } = readClassifiedsAnchorParams(classifiedsAnchor);
   if (!itemName) return;
 
   const knownEffectName = findKnownEffectName(classifiedsAnchor);
@@ -167,15 +154,15 @@ async function addPostsTfButtonTo(classifiedsAnchor) {
 
   // A Kit/Fabricator's own itemName is just the bare word "Kit"/"Fabricator"
   // (see ../addMarketplaceButton/content.js's own isKillstreakToolName
-  // note) - postsTfHref resolves to null for those anyway (see this file's
-  // own header note), but the raw name still has to make sense going into
+  // note) - posts.tf has no link for those anyway (see this file's own
+  // header note), but the raw name still has to make sense going into
   // resolveStatsAndClassifieds, so the tooltip title is used the same way
   // addMarketplaceButtonTo does rather than feeding it a nonsensical
   // "Professional Kit".
   const killstreakTier = killstreakTierFromAttributes(knownSheenName, knownKillstreakerName, isBasicKillstreak);
   const itemNameRaw = isKillstreakToolName(tooltipTitle)
     ? tooltipTitle
-    : buildItemNameRaw(itemName, qualityId, { killstreakPrefix: KILLSTREAK_TIER_PREFIXES[killstreakTier], isAustralium });
+    : buildItemNameRaw(itemName, qualityId, { killstreakPrefix: KILLSTREAK_TIER_PREFIXES[killstreakTier], isAustralium, isStrangeElevated, isNonCraftable });
 
   const resolved = await resolveStatsAndClassifieds(itemNameRaw, {
     knownEffectName,
@@ -192,15 +179,19 @@ async function addPostsTfButtonTo(classifiedsAnchor) {
   // whatever the newer, still-in-flight call is about to set.
   if (classifiedsAnchor.dataset.tf2tePostsTfSignature !== signature) return;
 
-  if (!resolved.postsTfHref) {
-    await showKeyHintOrRemove(classifiedsAnchor, resolved, signature);
+  const links = linksFor(resolved.itemIdentity);
+  const postsTfHref = hrefFor(links, DESTINATIONS.POSTS_TF);
+  if (!postsTfHref) {
+    await showKeyHintOrRemove(classifiedsAnchor, links, signature);
     return;
   }
+  const effectUnknown = effectUnknownFor(links, DESTINATIONS.POSTS_TF);
 
   if (existing) {
     clearPostsTfKeyHint(existing);
-    existing.href = resolved.postsTfHref;
+    existing.href = postsTfHref;
     existing.target = "_blank";
+    applyEffectUnknownHint(existing, effectUnknown);
     return;
   }
 
@@ -212,7 +203,9 @@ async function addPostsTfButtonTo(classifiedsAnchor) {
   const freshAnchorButton = findAnchorButton(classifiedsAnchor);
   if (!freshAnchorButton) return;
 
-  freshAnchorButton.insertAdjacentElement("afterend", buildPostsTfButton(freshAnchorButton, resolved.postsTfHref));
+  const button = buildPostsTfButton(freshAnchorButton, postsTfHref);
+  applyEffectUnknownHint(button, effectUnknown);
+  freshAnchorButton.insertAdjacentElement("afterend", button);
 }
 
 /*
@@ -222,8 +215,8 @@ spot (see utils/linkButtonStates.js); otherwise (an item type posts.tf
 doesn't cover) remove any button left over from the PREVIOUS item on this
 recycled tooltip rather than leaving it linking to the wrong item.
 */
-async function showKeyHintOrRemove(classifiedsAnchor, resolved, signature) {
-  const needsKey = await postsTfNeedsApiKey(resolved.classifiedsFilters, resolved.postsTfHref);
+async function showKeyHintOrRemove(classifiedsAnchor, links, signature) {
+  const needsKey = await postsTfNeedsApiKey(links);
   if (classifiedsAnchor.dataset.tf2tePostsTfSignature !== signature) return;
 
   const current = findExistingPostsTfButton(classifiedsAnchor);

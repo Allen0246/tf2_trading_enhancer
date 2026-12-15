@@ -6,6 +6,7 @@ import {
   findActiveAssetId,
   findLoggedInSteamId64,
   resolveRealItemName,
+  narrowsSteamMarketListing,
   showItemQuickLinks,
   showSelectedItemEffect,
   __resetItemQuickLinksReactivityForTests,
@@ -1139,6 +1140,9 @@ test("REGRESSION: self-heals once the Tags line's own 'Not Marketable' arrives a
   // live HTML, not just marketable ones (see findMarketListingLinkName's own
   // note) - but the Tags line hasn't rendered yet on this very first pass.
   container.appendChild(makeMarketLink("Smissmas Sweater Flame Thrower (Factory New)"));
+  // Non-Craftable, so the Steam Market button has a "q=" term and shows at
+  // all (a bare listing link is left to Steam's own panel link).
+  container.appendChild(makeLeafDiv("( Not Usable in Crafting )"));
   installGlobals({ c0: container, hash: "#440", storageData: {} });
 
   showItemQuickLinks();
@@ -1192,8 +1196,8 @@ test("resolveRealItemName's isMarketable is true when the Tags line says 'Market
 
 // A non-marketable (untradeable) item has no real Steam Community Market
 // listing at all - this used to build and show a "Steam Market" button for
-// one anyway (createSteamMarketLink was called unconditionally whenever
-// classifiedsFilters resolved), linking out to a search for a listing that
+// one anyway (the link was built unconditionally whenever
+// the item resolved), linking out to a search for a listing that
 // doesn't exist.
 test("showItemQuickLinks does NOT show a Steam Market button for a non-marketable item (no 'View in Community Market' link on the page)", async () => {
   const { container } = buildContainerWithTitle("Rocket Launcher");
@@ -1208,9 +1212,10 @@ test("showItemQuickLinks does NOT show a Steam Market button for a non-marketabl
   assert.equal(steamMarketLink, undefined);
 });
 
-test("showItemQuickLinks DOES show a Steam Market button for a marketable item (a real 'View in Community Market' link is present)", async () => {
+test("showItemQuickLinks DOES show a Steam Market button for a marketable item whose link narrows the listing (a q= term)", async () => {
   const { container } = buildContainerWithTitle("Rocket Launcher");
   container.appendChild(makeMarketLink("Rocket Launcher"));
+  container.appendChild(makeLeafDiv("( Not Usable in Crafting )"));
   installGlobals({ c0: container, hash: "#440", storageData: {} });
 
   showItemQuickLinks();
@@ -1220,7 +1225,29 @@ test("showItemQuickLinks DOES show a Steam Market button for a marketable item (
   assert.ok(block);
   const steamMarketLink = block.querySelectorAll("a").find((a) => a.textContent === "Steam Market");
   assert.ok(steamMarketLink);
-  assert.ok(steamMarketLink.href.startsWith("https://steamcommunity.com/market/listings/440/Rocket%20Launcher"));
+  assert.ok(steamMarketLink.href.startsWith("https://steamcommunity.com/market/listings/440/Rocket%20Launcher?"));
+});
+
+// Steam's own item panel already links the bare listing ("View in Community
+// Market"), so a button with no q= term would only repeat it.
+test("showItemQuickLinks does NOT show a Steam Market button when it would only repeat Steam's own 'View in Community Market' link", async () => {
+  const { container } = buildContainerWithTitle("Rocket Launcher");
+  container.appendChild(makeMarketLink("Rocket Launcher"));
+  installGlobals({ c0: container, hash: "#440", storageData: {} });
+
+  showItemQuickLinks();
+  await flush();
+
+  const block = container.querySelectorAll(".tf2te-market-links")[0];
+  assert.ok(block);
+  assert.equal(block.querySelectorAll("a").find((a) => a.textContent === "Steam Market"), undefined);
+});
+
+test("narrowsSteamMarketListing keeps only a link with a q= term", () => {
+  const base = "https://steamcommunity.com/market/listings/440/Unusual%20Team%20Captain";
+  assert.equal(narrowsSteamMarketListing(`${base}?appid=440&q=Burning+Flames`), `${base}?appid=440&q=Burning+Flames`);
+  assert.equal(narrowsSteamMarketListing(base), null);
+  assert.equal(narrowsSteamMarketListing(null), null);
 });
 
 // REGRESSION for the live bug report this whole feature was built for: a
@@ -1358,7 +1385,7 @@ test("showItemQuickLinks adds a pricedb.io button linking to the resolved sku's 
 });
 
 // pricedb.io names an Unusual "{Effect} {Item}" (see
-// utils/tf2StatsLinks/index.js's buildPricedbSearchName), and its exact-name
+// the link catalogue's community name), and its exact-name
 // match never finds "Unusual {Item}".
 test("REGRESSION: an Unusual's pricedb.io search uses '{Effect} {Item}', not the 'Unusual {Item}' title", async () => {
   const { container } = buildContainerWithTitle("Unusual Team Captain", { effectLine: "Unusual Effect: Purple Energy" });
@@ -1379,6 +1406,25 @@ test("REGRESSION: an Unusual's pricedb.io search uses '{Effect} {Item}', not the
   await flush();
 
   assert.deepEqual(searched, ["Purple Energy Team Captain"]);
+});
+
+// Steam's own "View in Community Market" link opens every effect of the hat
+// at once; the button narrows it to this item's effect, so it shows.
+test("an Unusual's Steam Market button filters the listing to its own effect", async () => {
+  const { container } = buildContainerWithTitle("Unusual Team Captain", { effectLine: "Unusual Effect: Purple Energy" });
+  container.appendChild(makeMarketLink("Unusual Team Captain"));
+  installGlobals({ c0: container, hash: "#440", storageData: {}, sendMessage: mixedSendMessage({ pricedbSku: "378;5;u10" }) });
+
+  showItemQuickLinks();
+  await flush();
+
+  const block = container.querySelectorAll(".tf2te-market-links")[0];
+  assert.ok(block);
+  const steamMarketLink = block.querySelectorAll("a").find((a) => a.textContent === "Steam Market");
+  assert.ok(steamMarketLink);
+  const steamUrl = new URL(steamMarketLink.href);
+  assert.equal(decodeURIComponent(steamUrl.pathname.split("/").pop()), "Unusual Team Captain");
+  assert.equal(steamUrl.searchParams.get("q"), "Purple Energy");
 });
 
 // Confirmed live: dropping "Strange" exact-matched the plain Unusual on
@@ -1524,7 +1570,7 @@ test("when the pricedb.io countdown ends, the block retries by itself and shows 
 });
 
 // Decodes a posts.tf search URL's own "q" param the same way
-// utils/tf2StatsLinks/index.js's buildPostsTfLink encodes it - see
+// the link catalogue's posts.tf section encodes it - see
 // tests/tf2StatsLinksIndex.test.js's own decodePostsTfQuery.
 // The key-hint and countdown buttons (utils/linkButtonStates.js) set their
 // label as text and then append an icon; this file's fake reads only the
@@ -1615,7 +1661,7 @@ test("with a key saved, a posts.tf link that still can't resolve gets no key hin
   assert.equal(block.querySelectorAll("a").some((a) => a.href?.startsWith("https://posts.tf/")), false);
 });
 
-test("an Unusual whose effect id needs the key gets ONE compact stats/classifieds prompt (covering posts.tf too) where the stats rows would be", async () => {
+test("an Unusual whose effect number isn't known keeps its stats and classifieds links, each to every effect and marked; no stats key prompt", async () => {
   const { container } = buildContainerWithTitle("Unusual Team Captain", { effectLine: "Unusual Effect: Some Brand New Effect" });
   installGlobals({ c0: container, hash: "#440", storageData: {}, sendMessage: mixedSendMessage({ pricedbSku: "378;5;u13" }) });
 
@@ -1624,11 +1670,18 @@ test("an Unusual whose effect id needs the key gets ONE compact stats/classified
 
   const block = container.querySelectorAll(".tf2te-market-links")[0];
   assert.ok(block);
-  const statsPrompt = findKeyHint(block, "Set Steam API key for stats/classifieds");
-  assert.ok(statsPrompt, "expected the stats/classifieds key prompt");
-  assert.match(statsPrompt.title, /posts\.tf/);
-  assert.equal(findKeyHint(block, "posts.tf"), undefined, "no second prompt for posts.tf");
-  assert.equal(block.querySelectorAll("a").some((a) => a.href?.includes("backpack.tf/stats")), false);
+  assert.equal(findKeyHint(block, "Set Steam API key for stats/classifieds"), undefined);
+  // posts.tf still needs the key for its defindex, so it gets its own hint.
+  assert.ok(findKeyHint(block, "posts.tf"));
+  const statsLinks = block.querySelectorAll("a").filter((a) => a.href?.includes("backpack.tf/stats"));
+  assert.deepEqual(
+    statsLinks.map((a) => a.href),
+    ["https://next.backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable", "https://backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable"]
+  );
+  const classifiedsLinks = block.querySelectorAll("a").filter((a) => a.href?.includes("/classifieds"));
+  assert.equal(classifiedsLinks.length, 2);
+  assert.ok(classifiedsLinks.every((a) => !new URL(a.href).searchParams.has("particle")));
+  assert.ok([...statsLinks, ...classifiedsLinks].every((a) => a.dataset.tf2teEffectUnknown === "1"));
 });
 
 // Companion to the test above - proves the warning is conditional, not
@@ -2224,8 +2277,8 @@ test("recovers a usable name from Steam's own renamed-item notice when GetPlayer
 // ENTIRELY from DOM - no API call at all, not even attempted (the test's own
 // sendMessage always throws, proving it's never called).
 // The throwing sendMessage mock is scoped to GetPlayerItems specifically -
-// posts.tf's own separate schema lookup (utils/tf2StatsLinks/index.js's own
-// buildPostsTfLink, unrelated to name resolution) still legitimately needs
+// posts.tf's own separate schema lookup (the link catalogue's
+// posts.tf link, unrelated to name resolution) still legitimately needs
 // its own cold schema fetch here (no tf2SchemaCache in storageData), so
 // letting THAT one fail benignly (an ordinary ok:false, not a thrown
 // exception) keeps this test scoped to what it's actually verifying: that

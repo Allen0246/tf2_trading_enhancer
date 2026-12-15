@@ -34,6 +34,11 @@ globalThis.chrome = {
 globalThis.fetch = async () => ({ json: async () => [] });
 
 const { detectItemShape } = await import("../scrap.tf/itemLinks/itemShape.js");
+const { itemIdentityFromShape } = await import("../scrap.tf/itemLinks/itemIdentity.js");
+const { linksFor, hrefFor, needsKeyFor, DESTINATIONS } = await import("../utils/tf2StatsLinks/linkCatalogue.js");
+// Whether the item card's stats links need a key: the shape read as an item
+// identity, then the link catalogue.
+const statsNeedKey = (shape) => needsKeyFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.BACKPACK_TF_STATS);
 
 // Fakes the subset of the hovered .item.hoverable element detectItemShape
 // reads: classList.contains (quality/killstreak/craftability CSS classes)
@@ -55,18 +60,16 @@ test("detectItemShape resolves a plain Unique craftable item with no killstreak/
   assert.equal(shape.qualityName, "Unique");
   assert.equal(shape.baseName, "Rocket Launcher");
   assert.equal(shape.isUncraft, false);
-  assert.equal(shape.craftPathSegment, "Craftable");
   assert.equal(shape.ksTier, 0);
   assert.equal(shape.isFestivized, false);
   assert.equal(shape.isKillstreakKit, false);
   assert.equal(shape.isDecoratedWeapon, false);
-  assert.equal(shape.statsUnresolved, false);
+  assert.equal(shape.skinWeaponUnresolved, false);
 });
 
 test("detectItemShape's isUncraft is true when scrap.tf's own 'uncraft' CSS class is present", async () => {
   const shape = await detectItemShape("Rocket Launcher", fakeItemEl({ classes: ["uncraft"] }));
   assert.equal(shape.isUncraft, true);
-  assert.equal(shape.craftPathSegment, "Non-Craftable");
 });
 
 // The "uncraft" CSS class was NOT present on the item element even though
@@ -78,7 +81,6 @@ test("detectItemShape's isUncraft is ALSO true from a standalone 'Uncraftable' t
   const itemEl = fakeItemEl({ dataContent: "Level 5<br>Uncraftable<br>Costs 1 key, 48 refined" });
   const shape = await detectItemShape("Waterlogged Lab Coat", itemEl);
   assert.equal(shape.isUncraft, true);
-  assert.equal(shape.craftPathSegment, "Non-Craftable");
 });
 
 test("detectItemShape resolves a Name Tag'd item's tooltip title back to its real item name via data-defindex", async () => {
@@ -130,11 +132,15 @@ test("detectItemShape reads a Taunt Unusualifier's target taunt off the tile's i
   assert.equal(shape.baseName, "Unusualifier");
 });
 
-test("detectItemShape leaves an Unusualifier plain when its icon isn't a known taunt", async () => {
+// Still an Unusualifier when its taunt can't be read (no Steam key, or an
+// icon the schema doesn't know): the links that need the taunt get the key
+// hint instead of treating it as a plain Unusual item.
+test("detectItemShape keeps an Unusualifier whose icon isn't a known taunt, with no target", async () => {
   const style = UNUSUALIFIER_TILE.style.replace("taunt_the_bunnyhopper", "taunt_never_heard_of");
   const shape = await detectItemShape("Unusualifier", fakeItemEl({ ...UNUSUALIFIER_TILE, style }));
-  assert.equal(shape.isUnusualifier, false);
+  assert.equal(shape.isUnusualifier, true);
   assert.equal(shape.unusualifierTargetName, null);
+  assert.equal(shape.unusualifierTargetDefindex, null);
 });
 
 // Scrap.tf's own data-title text for "The Quäckenbirdt" read plain
@@ -185,14 +191,14 @@ test("detectItemShape resolves a Killstreak Kit's target weapon defindex via the
   assert.equal(shape.isKillstreakKit, true);
   assert.equal(shape.killstreakKitTargetName, "Rocket Launcher");
   assert.equal(shape.kitTargetDefindex, 205);
-  assert.equal(shape.statsUnresolved, false);
+  assert.equal(statsNeedKey(shape), false);
 });
 
-test("detectItemShape marks statsUnresolved when a Killstreak Kit's target weapon isn't in the schema", async () => {
+test("a Killstreak Kit whose target weapon isn't in the schema: no target defindex, so its stats links need a key", async () => {
   const shape = await detectItemShape("Professional Wrap Assassin Kit", fakeItemEl());
   assert.equal(shape.isKillstreakKit, true);
   assert.equal(shape.kitTargetDefindex, null);
-  assert.equal(shape.statsUnresolved, true);
+  assert.equal(statsNeedKey(shape), true);
 });
 
 // Utils/tf2Schema.js's own getEffectId now checks that table first, before
@@ -200,7 +206,7 @@ test("detectItemShape marks statsUnresolved when a Killstreak Kit's target weapo
 // also a real entry there (id 3005), so this now resolves with no Steam
 // Web API key needed at all, even though this file's own fixture schema
 // has an empty effectNameToId map (see the sibling Strangifier tests
-// below, which still correctly show statsUnresolved: true for a
+// below, whose stats links still need a key for a
 // genuinely-not-in-either-table name - static-table coverage doesn't
 // change target-item/defindex resolution at all, only effect name->id).
 test("detectItemShape resolves an Unusual's effect id via the static table even when the live schema's own effectNameToId map is empty", async () => {
@@ -209,7 +215,6 @@ test("detectItemShape resolves an Unusual's effect id via the static table even 
   assert.equal(shape.qualityName, "Unusual");
   assert.equal(shape.unusualEffectName, "Fountain of Delight");
   assert.equal(shape.effectId, 3005);
-  assert.equal(shape.statsUnresolved, false);
 });
 
 test("detectItemShape resolves a target-item tool's (Strangifier) target weapon defindex via the schema", async () => {
@@ -217,29 +222,27 @@ test("detectItemShape resolves a target-item tool's (Strangifier) target weapon 
   assert.equal(shape.isTargetTool, true);
   assert.equal(shape.targetToolTargetName, "Rocket Launcher");
   assert.equal(shape.targetToolDefindex, 205);
-  assert.equal(shape.statsUnresolved, false);
+  assert.equal(statsNeedKey(shape), false);
 });
 
-test("detectItemShape marks statsUnresolved when a Strangifier's target weapon isn't in the schema", async () => {
+test("a Strangifier whose target weapon isn't in the schema: no target defindex, so its stats links need a key", async () => {
   const shape = await detectItemShape("Righteous Bison Strangifier", fakeItemEl());
   assert.equal(shape.isTargetTool, true);
   assert.equal(shape.targetToolDefindex, null);
-  assert.equal(shape.statsUnresolved, true);
+  assert.equal(statsNeedKey(shape), true);
 });
 
-test("detectItemShape resolves a Killstreak Kit Fabricator's target defindex and priceindex via the schema", async () => {
+test("detectItemShape resolves a Killstreak Kit Fabricator's target defindex via the schema; the stats link adds the tier's priceindex prefix", async () => {
   const shape = await detectItemShape("Professional Rocket Launcher Kit Fabricator", fakeItemEl());
   assert.equal(shape.isFabricatorKit, true);
   assert.equal(shape.fabricatorKitTargetName, "Rocket Launcher");
-  // FABRICATOR_PRICEINDEX_PREFIX_BY_TIER[3] ("Professional") is "6526-6",
-  // joined with the resolved target defindex (205).
-  assert.equal(shape.fabricatorPriceindex, "6526-6-205");
-  assert.equal(shape.statsUnresolved, false);
+  assert.equal(shape.fabricatorTargetDefindex, 205);
+  // Professional's prefix is "6526-6", joined with the target defindex (205).
+  assert.equal(hrefFor(linksFor(itemIdentityFromShape(shape)), DESTINATIONS.BACKPACK_TF_STATS), "https://backpack.tf/stats/Unique/Fabricator/Tradable/Craftable/6526-6-205");
 });
 
 // Regression test for a live bug report: fabricatorKitTier was computed by
-// toolVariants.js and used internally (e.g. to pick the right
-// FABRICATOR_PRICEINDEX_PREFIX_BY_TIER entry above), but detectItemShape's
+// toolVariants.js and used internally, but detectItemShape's
 // own return statement never actually included it in the shape object it
 // hands back - every OTHER caller needing it (links.js's own
 // deriveClassifiedsFilters, for the classifieds shortcut icons' killstreakTier
@@ -264,18 +267,18 @@ test("detectItemShape exposes fabricatorKitTierWord on the returned shape", asyn
   assert.equal(shape.fabricatorKitTierWord, "Specialized ");
 });
 
-test("detectItemShape marks statsUnresolved for a Fabricator whose target weapon isn't in the schema", async () => {
+test("a Fabricator whose target weapon isn't in the schema: no target defindex, so its stats links need a key", async () => {
   const shape = await detectItemShape("Professional Wrap Assassin Kit Fabricator", fakeItemEl());
   assert.equal(shape.isFabricatorKit, true);
-  assert.equal(shape.fabricatorPriceindex, null);
-  assert.equal(shape.statsUnresolved, true);
+  assert.equal(shape.fabricatorTargetDefindex, null);
+  assert.equal(statsNeedKey(shape), true);
 });
 
-test("detectItemShape marks statsUnresolved for a Basic-tier Fabricator - no confirmed priceindex prefix for that tier", async () => {
+test("a Basic-tier Fabricator gets no stats link (no confirmed priceindex prefix for that tier), and no key prompt either (a key wouldn't help)", async () => {
   const shape = await detectItemShape("Basic Rocket Launcher Kit Fabricator", fakeItemEl());
   assert.equal(shape.isFabricatorKit, true);
-  // Even though the target defindex itself resolves fine, Basic has no entry
-  // in FABRICATOR_PRICEINDEX_PREFIX_BY_TIER - see that constant's own comment.
-  assert.equal(shape.fabricatorPriceindex, null);
-  assert.equal(shape.statsUnresolved, true);
+  assert.equal(shape.fabricatorTargetDefindex, 205);
+  const links = linksFor(itemIdentityFromShape(shape));
+  assert.equal(hrefFor(links, DESTINATIONS.BACKPACK_TF_STATS), null);
+  assert.equal(statsNeedKey(shape), false);
 });

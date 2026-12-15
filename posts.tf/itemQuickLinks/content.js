@@ -94,21 +94,13 @@ uncertainty), rather than a plain boolean flag that could get stuck showing a
 PREVIOUS item's buttons if the DOM node turns out to be reused.
 */
 
-import {
-  resolveStatsAndClassifieds,
-  createSteamMarketLink,
-  isUnusualEffectIdUnresolved,
-  buildTargetToolFullName,
-  attributeNameForId,
-  SHEEN_IDS,
-  KILLSTREAKER_IDS,
-  buildStnTradingHref,
-  buildGladiatorHref,
-} from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../utils/tf2StatsLinks/index.js";
+import { linksFor, hrefFor, needsKeyFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
+import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import { getUnusualEffectNameById } from "../../utils/unusualEffectIds.js";
 import { getEffectNameById, hasSteamApiKey } from "../../utils/tf2Schema.js";
-import { applyApiKeyHint, applyLoadingState, fillPricedbSlot } from "../../utils/linkButtonStates.js";
+import { applyApiKeyHint, applyEffectUnknownHint, applyLoadingState, fillPricedbSlot, STEAM_MARKET_KEY_HINT_TITLE } from "../../utils/linkButtonStates.js";
 
 const ROW_CLASS = "tf2te-posts-tf-quick-links-row";
 const STYLE_ID = "tf2te-posts-tf-quick-links-style";
@@ -257,71 +249,6 @@ function buildItemNameRaw(rawName, qualityName) {
   return alreadyPrefixed ? name : `${qualityName} ${name}`;
 }
 
-// The name gladiator.tf is searched by. An Unusual uses "{Effect} {Item}"
-// when the effect name is known, or just the already-"Unusual"-stripped
-// filters.itemName when it isn't (which, for an item whose raw title
-// already bakes the effect name in - like "Arachne's Web Mean Captain" -
-// naturally still keeps it, since nothing had to be resolved to know it was
-// there). Falls back to the untouched itemNameRaw only for a non-Unusual
-// item, where there's no confirmed evidence either way that dropping the
-// quality word would help (quality words aren't assumed to be safely
-// droppable in general). See #38.
-function gladiatorSearchName(itemNameRaw, filters) {
-  if (filters?.quality !== "Unusual") return itemNameRaw;
-  return filters.effectName ? `${filters.effectName} ${filters.itemName}` : filters.itemName;
-}
-
-// Same param table every other mannco.store button port in this codebase
-// confirmed live.
-const MANNSTORE_KILLSTREAK_PARAM_BY_TIER = {
-  0: "No",
-  1: "Killstreak",
-  2: "Specialized Killstreak",
-  3: "Professional Killstreak",
-};
-
-function buildMannStoreParams(filters, { knownEffectName, knownSheenName, knownKillstreakerName, knownPaintName } = {}) {
-  const decorated = filters.decoratedWeapon;
-  const itemName = decorated ? decorated.weaponName : filters.itemName;
-  const qualityName = decorated ? (decorated.isUnusual ? "Unusual" : decorated.isStrange ? "Strange" : "Unique") : filters.quality;
-  const killstreakTier = (decorated ? decorated.killstreakTier : filters.killstreakTier) ?? 0;
-  const isFestivized = decorated ? false : !!filters.isFestivized;
-  const isAustralium = decorated ? false : !!filters.isAustralium;
-  const knownSkinName = decorated ? decorated.skinName : null;
-
-  const params = new URLSearchParams();
-  params.set("search", !knownSkinName && isAustralium ? `Australium ${itemName}` : itemName);
-  if (qualityName) params.set("quality", qualityName);
-  params.set("festivized", isFestivized ? "Festivized" : "No festivized");
-  params.set("killstreak", MANNSTORE_KILLSTREAK_PARAM_BY_TIER[killstreakTier] ?? "No");
-  params.set("warpaints", knownSkinName || "No WarPaints");
-  if (knownSheenName) params.set("sheen", knownSheenName);
-  if (knownKillstreakerName) params.set("killstreaker", knownKillstreakerName);
-  // Never applied for an Unusual.
-  if (knownPaintName && qualityName !== "Unusual") params.set("paint", knownPaintName);
-  if (knownEffectName) params.set("effect", knownEffectName);
-
-  return params;
-}
-
-// A target-item tool (a Strangifier, or a Strangifier Chemistry Set)
-// searches mannco.store with just a bare "search" param - see
-// buildTargetToolFullName.
-function buildTargetToolMannStoreHref(filters) {
-  const params = new URLSearchParams({ search: buildTargetToolFullName(filters.itemName, filters.targetItemName) });
-  return `https://mannco.store/tf2?${params.toString()}`;
-}
-
-// null for the item-type shapes this hasn't been built for yet
-// (fabricatorKit/killstreakKit/warPaintTool - no confirmed-live example of
-// any of them on this page) - same scope gap every other port of this
-// button in this codebase already documents for its own unconfirmed types.
-function buildMannStoreHref(filters, knownSignals) {
-  if (!filters || filters.fabricatorKit || filters.killstreakKit || filters.warPaintTool) return null;
-  if (filters.targetItemName) return buildTargetToolMannStoreHref(filters);
-  return `https://mannco.store/tf2?${buildMannStoreParams(filters, knownSignals).toString()}`;
-}
-
 function buildQuickLinkButton(label, href) {
   const link = document.createElement("a");
   link.href = href;
@@ -406,37 +333,44 @@ async function addQuickLinksRow(modal) {
     knownKillstreakerName,
   });
   const hasKey = await hasSteamApiKey();
+  const sheenKillstreakerFilter = await isSheenKillstreakerFilterEnabled();
   if (modal.dataset.tf2teQuickLinksSignature !== signature || !modal.isConnected) return;
 
   ensureStyleInjected();
   modal.querySelectorAll(`.${ROW_CLASS}`).forEach((el) => el.remove());
-
-  const unusualEffectIdUnresolved = isUnusualEffectIdUnresolved(resolved.classifiedsFilters);
 
   // No classic "backpack.tf" button - posts.tf's own native action row
   // already has one (the bare, icon-only "post-action-bptf" button, first
   // among its 4 native icons), so ours would just be a redundant
   // duplicate. next.backpack.tf has no native equivalent, so it stays.
   //
-  // Links to next.backpack.tf's own CLASSIFIEDS search (nextClassifiedsHref)
-  // rather than its stats page (nextBpStatsHref) - a deliberate
+  // Links to next.backpack.tf's own CLASSIFIEDS search rather than its
+  // stats page - a deliberate
   // deviation from every other "single next.backpack.tf button" port in this
   // codebase (Steam inventory, mannco.store, stntrading.eu all link to stats
   // there instead).
+  // The link catalogue applies the Sheen/Killstreaker setting itself. A third
+  // entry marks a link that searches every Unusual effect, a fourth turns the
+  // button into the key hint with that title.
   const buttons = [];
-  if (resolved.nextClassifiedsHref && !unusualEffectIdUnresolved) buttons.push(["next.backpack.tf", resolved.nextClassifiedsHref]);
-  buttons.push(["gladiator.tf", buildGladiatorHref(gladiatorSearchName(itemNameRaw, resolved.classifiedsFilters))]);
-  buttons.push(["stntrading.eu", buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters)]);
-  if (resolved.marketplaceHref) buttons.push(["marketplace.tf", resolved.marketplaceHref]);
-  // Sheen/Killstreaker names from the resolved ids, which are null when
-  // that filtering is switched off.
-  const mannStoreHref = buildMannStoreHref(resolved.classifiedsFilters, {
-    knownEffectName: resolved.classifiedsFilters?.effectName,
-    knownSheenName: attributeNameForId(SHEEN_IDS, resolved.classifiedsFilters?.sheenId),
-    knownKillstreakerName: attributeNameForId(KILLSTREAKER_IDS, resolved.classifiedsFilters?.killstreakerId),
-  });
+  const classifiedsLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter });
+  const nextClassifiedsHref = hrefFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS);
+  if (nextClassifiedsHref) {
+    buttons.push(["next.backpack.tf", nextClassifiedsHref, effectUnknownFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS)]);
+  }
+  buttons.push(["gladiator.tf", hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR)]);
+  buttons.push(["stntrading.eu", hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING)]);
+  const marketplaceLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter });
+  const marketplaceHref = hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE);
+  if (marketplaceHref) buttons.push(["marketplace.tf", marketplaceHref, effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE)]);
+  const mannStoreHref = hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter }), DESTINATIONS.MANNCO_STORE);
   if (mannStoreHref) buttons.push(["mannco.store", mannStoreHref]);
-  if (resolved.classifiedsFilters) buttons.push(["Steam Market", createSteamMarketLink(itemNameRaw, resolved.classifiedsFilters)]);
+  const steamMarketLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter });
+  const steamMarketHref = hrefFor(steamMarketLinks, DESTINATIONS.STEAM_MARKET);
+  if (steamMarketHref) buttons.push(["Steam Market", steamMarketHref]);
+  // A bare name the schema couldn't settle "The" for (posts.tf's name may
+  // drop it) needs the key.
+  else if (needsKeyFor(steamMarketLinks, DESTINATIONS.STEAM_MARKET)) buttons.push(["Steam Market", null, false, STEAM_MARKET_KEY_HINT_TITLE]);
 
   const row = document.createElement("div");
   row.className = ROW_CLASS;
@@ -445,7 +379,12 @@ async function addQuickLinksRow(modal) {
   // row's original button order - built as a loading placeholder up front,
   // resolved in place afterward.
   const gladiatorIndex = buttons.findIndex(([label]) => label === "gladiator.tf");
-  buttons.slice(0, gladiatorIndex + 1).forEach(([label, href]) => row.appendChild(buildQuickLinkButton(label, href)));
+  const appendButton = ([label, href, effectUnknown = false, keyHintTitle = null]) => {
+    const button = applyEffectUnknownHint(buildQuickLinkButton(label, href ?? ""), effectUnknown);
+    if (keyHintTitle) applyApiKeyHint(button, { label, title: keyHintTitle });
+    row.appendChild(button);
+  };
+  buttons.slice(0, gladiatorIndex + 1).forEach(appendButton);
   // The shared loading state (label + spinner), same as every other site's
   // pricedb.io slot; not the "disabled" class, which would block its hover
   // text.
@@ -453,7 +392,7 @@ async function addQuickLinksRow(modal) {
   pricedbSlot.className = BUTTON_CLASS;
   applyLoadingState(pricedbSlot);
   row.appendChild(pricedbSlot);
-  buttons.slice(gladiatorIndex + 1).forEach(([label, href]) => row.appendChild(buildQuickLinkButton(label, href)));
+  buttons.slice(gladiatorIndex + 1).forEach(appendButton);
 
   // The modal may have been re-rendered while the above was in flight -
   // re-find the action row fresh rather than trusting a reference captured
@@ -468,29 +407,19 @@ async function addQuickLinksRow(modal) {
   // Observed ("Strange Floral Growth Witch Doctor" with no Steam Web
   // API key configured): an Unusual whose effect name couldn't be resolved
   // by either lookup tier still silently built imprecise links with no
-  // indication why. The key button goes first, where next.backpack.tf
-  // (hidden for it) would be. Only without a saved key - with one, adding a
-  // key wouldn't help.
+  // indication why. The key button goes first. Only without a saved key -
+  // with one, adding a key wouldn't help.
   const effectNameUnresolved = qualityName === "Unusual" && effectId != null && !effectName;
-  if (!hasKey && (effectNameUnresolved || unusualEffectIdUnresolved)) {
+  if (!hasKey && effectNameUnresolved) {
     row.prepend(buildEffectKeyHintButton());
   }
 
-  // Falls back to classifiedsFilters' own already-"Unusual"-stripped bare
-  // itemName (rather than the raw "Unusual {item}" text, which still has
-  // pricedb.io's own broken word in it), only falling all the way back to
-  // itemNameRaw when classifiedsFilters itself is unavailable (a genuine
-  // resolve failure, not just a missing effect name) - see
-  // resolveUnusualEffect's own baseName note for why that bare name is
-  // always available regardless of whether the effect itself resolved. See #121.
-  const filters = resolved.classifiedsFilters;
-  const pricedbQueryName = filters?.effectName
-    ? `${filters.effectName} ${filters.itemName}`
-    : filters?.quality === "Unusual" && filters.itemName
-      ? filters.itemName
-      : itemNameRaw;
+  // The item's community name from the link catalogue. An Unusual whose
+  // effect is unknown keeps "Unusual": the bare item name (searched here
+  // before, see #121) exact-matches the plain item on pricedb.io, a
+  // different item at a different price.
   fillPricedbSlot(pricedbSlot, {
-    lookup: () => searchPricedbSkuStatus(pricedbQueryName),
+    lookup: () => searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)),
     buildLink: (href) => buildQuickLinkButton("pricedb.io", href),
     // The item may have changed (a newer open) or the row been rebuilt.
     isCurrent: () => modal.dataset.tf2teQuickLinksSignature === signature,

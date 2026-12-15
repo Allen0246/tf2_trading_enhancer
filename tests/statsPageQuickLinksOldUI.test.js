@@ -25,7 +25,7 @@ globalThis.chrome = {
       },
       async set() {},
     },
-    // backpack.tf/oldUI/addMannStoreButton/content.js's own
+    // backpack.tf/classicUI/addMannStoreButton/content.js's own
     // ensureSheenKillstreakerFilterWatcher (this file's own
     // buildMannStoreHref is reused by statsPageQuickLinks for the mannco.store
     // button below) registers a listener here on first actual button build.
@@ -60,7 +60,7 @@ let pricedbSku = "5021;6";
 let lastPricedbQuery = null;
 let pricedbRateLimited = false;
 
-const { statsPageQuickLinks } = await import("../backpack.tf/oldUI/statsPageQuickLinks/content.js");
+const { statsPageQuickLinks } = await import("../backpack.tf/classicUI/statsPageQuickLinks/content.js");
 const { __resetPricedbCacheForTests } = await import("../utils/pricedb.js");
 
 // Same hand-rolled fake DOM every other tooltip/stats-quick-links test file
@@ -286,6 +286,9 @@ function buildStatsPanel({
   priceindex = "0",
   activeKsLabel = "No Kit",
   includeKsTabs = true,
+  title = null,
+  qualityElevated = null,
+  craftable = "1",
 } = {}) {
   const panel = new FakeElement("div");
   panel.className = "col-md-12 stats-panel stats-header-panel";
@@ -309,7 +312,9 @@ function buildStatsPanel({
   item.setAttribute("data-quality", String(quality));
   item.setAttribute("data-q_name", qName);
   item.setAttribute("data-priceindex", priceindex);
-  item.setAttribute("data-craftable", "1");
+  item.setAttribute("data-craftable", craftable);
+  if (title) item.setAttribute("title", title);
+  if (qualityElevated) item.setAttribute("data-quality_elevated", qualityElevated);
   headerItem.appendChild(item);
 
   if (includeKsTabs) {
@@ -329,7 +334,7 @@ function buildStatsPanel({
   subheader.textContent = "price boxes + market trends";
   body.appendChild(subheader);
 
-  return { panel, body, header, subheader };
+  return { panel, body, header, subheader, item };
 }
 
 function getQuickLinksRow() {
@@ -344,7 +349,7 @@ function getQuickLink(label) {
   return getQuickLinks().find((link) => link.textContent === label) || null;
 }
 
-test("adds stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, pricedb.io, and posts.tf buttons for a plain Unique item, reading identity off the item's own data-* attributes", async () => {
+test("adds stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, pricedb.io, posts.tf and Steam Market buttons for a plain Unique item, reading identity off the item's own data-* attributes", async () => {
   installGlobals();
   const { panel } = buildStatsPanel();
   global.document = makeDocument([panel]);
@@ -361,7 +366,36 @@ test("adds stntrading.eu, marketplace.tf, mannco.store, gladiator.tf, pricedb.io
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Mann+Co.+Supply+Crate+Key");
   assert.equal(getQuickLink("pricedb.io")?.href, "https://pricedb.io/item/5021%3B6");
   assert.match(getQuickLink("posts.tf")?.href, /^https:\/\/posts\.tf\/posts\/search\/results\?q=/);
-  assert.equal(getQuickLinks().length, 6);
+  assert.equal(getQuickLink("snapshot")?.href, "https://next.backpack.tf/classifieds/snapshots/Mann%20Co.%20Supply%20Crate%20Key");
+  assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/Mann%20Co.%20Supply%20Crate%20Key");
+  assert.equal(getQuickLinks().length, 8);
+});
+
+// Confirmed live on the classifieds tile: data-quality_elevated="11" next to
+// data-q_name="Vintage" on a Strange Vintage Camera Beard.
+test("REGRESSION: a Strange Vintage tile (data-quality_elevated=11) keeps Strange in the links", async () => {
+  installGlobals();
+  const { panel } = buildStatsPanel({ name: "Camera Beard", baseName: "Camera Beard", quality: 3, qName: "Vintage", qualityElevated: "11" });
+  global.document = makeDocument([panel]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Strange+Vintage+Camera+Beard");
+  assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/Strange%20Vintage%20Camera%20Beard");
+  assert.equal(new URL(getQuickLink("marketplace.tf")?.href).searchParams.get("sstrange"), "1");
+});
+
+test("REGRESSION: a Non-Craftable tile (data-craftable=0) builds Non-Craftable links", async () => {
+  installGlobals();
+  const { panel } = buildStatsPanel({ name: "Camera Beard", baseName: "Camera Beard", craftable: "0" });
+  global.document = makeDocument([panel]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Non-Craftable+Camera+Beard");
+  assert.equal(new URL(getQuickLink("marketplace.tf")?.href).searchParams.get("scraftable"), "0");
 });
 
 test("the quick-links row is appended to the end of .stats-body, after .stats-subheader - not into the header at all", async () => {
@@ -450,7 +484,30 @@ test("defaults to killstreak tier 0 when there's no killstreak-tab bar at all (a
 
 // Posts.tf's own defindex lookup can genuinely fail for an item this schema
 // cache fixture doesn't cover.
-test("omits just the posts.tf button (not the others) when its own defindex lookup finds nothing", async () => {
+test("omits just the posts.tf button (not the others) when its own defindex lookup finds nothing, with a key saved", async () => {
+  const originalGet = globalThis.chrome.storage.local.get;
+  globalThis.chrome.storage.local.get = async (keys) => ({ ...(await originalGet(keys)), steamApiKey: "key" });
+  try {
+    installGlobals({ sku: "999;6" });
+    const { panel } = buildStatsPanel({ name: "Unknown Widget", baseName: "Unknown Widget" });
+    global.document = makeDocument([panel]);
+
+    statsPageQuickLinks();
+    await flush();
+
+    assert.equal(getQuickLink("posts.tf"), null);
+    assert.equal(getQuickLinks().filter((el) => el.dataset.tf2teNeedsKey).length, 0);
+    assert.ok(getQuickLink("gladiator.tf"));
+    assert.ok(getQuickLink("mannco.store"));
+    assert.ok(getQuickLink("pricedb.io"));
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+  }
+});
+
+// Seen live (Nightcap, no key saved): the hover panel showed posts.tf's key
+// hint while this row just left posts.tf out.
+test("REGRESSION: with no Steam API key, posts.tf shows the key hint in the row instead of going missing", async () => {
   installGlobals({ sku: "999;6" });
   const { panel } = buildStatsPanel({ name: "Unknown Widget", baseName: "Unknown Widget" });
   global.document = makeDocument([panel]);
@@ -458,10 +515,12 @@ test("omits just the posts.tf button (not the others) when its own defindex look
   statsPageQuickLinks();
   await flush();
 
-  assert.equal(getQuickLink("posts.tf"), null);
-  assert.ok(getQuickLink("gladiator.tf"));
-  assert.ok(getQuickLink("mannco.store"));
-  assert.ok(getQuickLink("pricedb.io"));
+  // Only posts.tf: this fixture has a saved schema, so the snapshot needs no
+  // key.
+  const hints = getQuickLinks().filter((el) => el.dataset.tf2teNeedsKey);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].title, /posts\.tf needs a Steam Web API key/);
+  assert.equal(hints[0].getAttribute("href") ?? null, null);
 });
 
 test("resolves an Unusual using the item's own data-priceindex as the effect id, no schema lookup needed", async () => {
@@ -580,4 +639,110 @@ test("statsPageQuickLinks sets up a subtree MutationObserver on document.body", 
   assert.equal(FakeMutationObserver.instances.length, 1);
   assert.equal(FakeMutationObserver.instances[0].target, document.body);
   assert.deepEqual(FakeMutationObserver.instances[0].opts, { childList: true, subtree: true });
+});
+
+// Same order as the item hover popover's own buttons (gladiator.tf,
+// pricedb.io, posts.tf, then stntrading.eu, marketplace.tf, mannco.store),
+// snapshot first; the suggestion pages build their row with the same
+// function.
+test("the row's buttons follow the hover popover's order, snapshot first", async () => {
+  installGlobals();
+  const { panel } = buildStatsPanel();
+  global.document = makeDocument([panel]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.deepEqual(
+    getQuickLinks().map((el) => el.textContent.trim()),
+    ["snapshot", "gladiator.tf", "pricedb.io", "posts.tf", "stntrading.eu", "marketplace.tf", "mannco.store", "Steam Market"]
+  );
+});
+
+test("a Non-Tradable item (data-tradable=0) gets no Steam Market button", async () => {
+  installGlobals();
+  const { panel, item } = buildStatsPanel();
+  item.setAttribute("data-tradable", "0");
+  global.document = makeDocument([panel]);
+
+  statsPageQuickLinks();
+  await flush();
+
+  assert.ok(getQuickLink("mannco.store"));
+  assert.equal(getQuickLink("Steam Market"), null);
+});
+
+test("without a key, a bare name the page can't settle 'The' for gets the Steam Market key hint", async () => {
+  const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+  const originalGet = globalThis.chrome.storage.local.get;
+  try {
+    globalThis.chrome.storage.local.get = async () => ({});
+    __resetSchemaCacheForTests();
+    installGlobals();
+    const { panel } = buildStatsPanel({ name: "All-Father", baseName: "All-Father" });
+    global.document = makeDocument([panel]);
+
+    statsPageQuickLinks();
+    await flush();
+
+    const hint = getQuickLinks().find((el) => el.dataset.tf2teNeedsKey === "1" && /Steam Market link/.test(el.title));
+    assert.ok(hint, "expected the Steam Market key hint");
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
+  }
+});
+
+// Confirmed live (2026-12-15): the tile's title says "The Team Captain"
+// where data-base_name says "Team Captain"; that settles the "The" with no
+// key, like next.backpack.tf's heading.
+test("the tile's title gives a bare name its 'The', with no schema and no key", async () => {
+  const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+  const originalGet = globalThis.chrome.storage.local.get;
+  try {
+    globalThis.chrome.storage.local.get = async () => ({});
+    __resetSchemaCacheForTests();
+    installGlobals();
+    const { panel } = buildStatsPanel({ name: "Team Captain", baseName: "Team Captain", title: "The Team Captain" });
+    global.document = makeDocument([panel]);
+
+    statsPageQuickLinks();
+    await flush();
+
+    const snapshot = getQuickLinks()[0];
+    assert.equal(snapshot.href, "https://next.backpack.tf/classifieds/snapshots/The%20Team%20Captain");
+    assert.equal(snapshot.dataset.tf2teNeedsKey, undefined);
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
+  }
+});
+
+// Confirmed live: next.backpack.tf's snapshot page only has data under "The
+// All-Father", while this page's item data says "All-Father". The schema's
+// own name carries the "The"; with no schema a bare name gets the key hint.
+test("REGRESSION: a bare name's snapshot takes its 'The' from the schema, or asks for the key without one", async () => {
+  const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+  const originalGet = globalThis.chrome.storage.local.get;
+  const schema = { itemNameToDefindex: { "The All-Father": 647 }, defindexToItemName: {}, effectNameToId: {}, fetchedAt: Date.now(), schemaShapeVersion: 4 };
+  try {
+    for (const [stored, check] of [
+      [{ tf2SchemaCache: schema }, (snapshot) => assert.equal(snapshot.href, "https://next.backpack.tf/classifieds/snapshots/The%20All-Father")],
+      [{}, (snapshot) => assert.equal(snapshot.dataset.tf2teNeedsKey, "1")],
+    ]) {
+      globalThis.chrome.storage.local.get = async () => stored;
+      __resetSchemaCacheForTests();
+      installGlobals();
+      const { panel } = buildStatsPanel({ name: "All-Father", baseName: "All-Father" });
+      global.document = makeDocument([panel]);
+
+      statsPageQuickLinks();
+      await flush();
+
+      check(getQuickLinks()[0]);
+    }
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
+  }
 });

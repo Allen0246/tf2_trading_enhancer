@@ -16,47 +16,32 @@ weapon skin, exactly the "No Spells" mechanism, so (unlike
 no such "None" value) this can drive the real filter instead of a client-side
 scan.
 
-Unlike ../spellFilterToggle/content.js, this module tracks its own "active"
-state locally (a module-level boolean, flipped from the real checkbox's own
-post-click aria-selected state) rather than reading a URL query param back -
-../spellFilterToggle/content.js's own header note documents relying on a
-confirmed ?spell=none param, but there's no equivalent confirmed for War
-Paints here, and guessing a param name risks a button label that silently
-drifts from the real filter state. Reading the clicked <li>'s own
-aria-selected right after the click (not just blindly flipping a boolean) is
-self-correcting instead - the same "trust the real DOM's own resulting state"
-reasoning already used to click the option in the first place. This does mean
-manually toggling the native panel directly (bypassing this button) would
-leave the button's own label stale until the next click - same acknowledged
-limitation ../strangeFilterToggle/content.js's own local `hidden` state has.
+Whether "No War Paint" is applied is read from the War Paints column's own
+chip every time (../shared/traitFilterPanel.js's readSelectedTraitValues),
+not remembered: it used to be a module-level flag set only by this button's
+own clicks, so a filter set through the site's dropdown, a link, or before a
+reload left the label saying the opposite (reported live 2026-12-13). The
+page address isn't used: not every filter change updates it.
 
 Called site-wide with its own pathname self-check on every scan - same
 "router runs once, Vue SPA can navigate without a reload" fix
 ../spellFilterToggle/content.js's own header note documents.
 */
 
-import { openTraitFilterPanel, findTraitValueOption, isChecked, closeOpenPanel, runPanelAutomation } from "../shared/traitFilterPanel.js";
+import { openTraitFilterPanel, setOptionChecked, readSelectedTraitValues, closeOpenPanel, runPanelAutomation } from "../shared/traitFilterPanel.js";
 
 const LEFT_CONTENT_SELECTOR = ".p-paginator-left-content";
 const BUTTON_CLASS = "tf2te-warpaint-filter-toggle";
 const CATEGORY_LABEL = "War Paints";
 const VALUE_LABEL = "No War Paint";
 
-// Module-level - see this file's own header note on why this (not a URL
-// param) is the source of truth for the button's own label.
-let active = false;
-
-/*
-@description: Test-only reset hook (see utils/tf2Schema.js's own
-__resetSchemaCacheForTests for the full writeup of why this repo resets
-module-level state between tests via an exported function).
-*/
-export function __resetWarPaintFilterToggleForTests() {
-  active = false;
+// Whether the page currently filters War Paint items out.
+function isActive() {
+  return readSelectedTraitValues().has(VALUE_LABEL);
 }
 
 function buttonLabel() {
-  return active ? "Show War Paint items" : "Hide War Paint items";
+  return isActive() ? "Show War Paint items" : "Hide War Paint items";
 }
 
 function trace(...args) {
@@ -70,12 +55,11 @@ async function toggleWarPaintFilter() {
     trace("War Paints panel found/opened:", Boolean(panel));
     if (!panel) return; // couldn't find/add the War Paints filter - don't guess further
 
-    const noWarPaint = findTraitValueOption(panel, VALUE_LABEL);
-    noWarPaint?.click();
-    // Read the real DOM's own resulting state, not a blind flip - see this
-    // file's own header note on why.
-    active = isChecked(noWarPaint);
-    trace("clicked 'No War Paint', now active:", active);
+    // The opposite of what the column shows now; setOptionChecked waits for
+    // the site to apply it.
+    const wanted = !isActive();
+    const applied = await setOptionChecked(VALUE_LABEL, wanted);
+    trace("'No War Paint' set to", wanted, "applied:", applied);
 
     await closeOpenPanel(panel);
   });
@@ -86,13 +70,8 @@ function buildButton(referenceButton) {
   button.type = "button";
   button.className = `${referenceButton.className} ${BUTTON_CLASS}`;
   button.style.marginLeft = "8px";
-  // Updates the label directly here, right after the toggle resolves,
-  // rather than waiting for the next scan tick to pick up the new `active`
-  // value - unlike ../spellFilterToggle/content.js (whose label happens to
-  // get refreshed by its own click's incidental DOM mutations retriggering
-  // its body-wide MutationObserver), there's no URL param here to re-derive
-  // state from later, so the click itself has to be the one source of truth
-  // for when the label updates.
+  // The label also follows the chip on every scan; this just updates it
+  // right away once the click's change is applied.
   button.addEventListener("click", async () => {
     await toggleWarPaintFilter();
     button.textContent = buttonLabel();

@@ -45,20 +45,13 @@ Kits/Fabricators/target-item tools also aren't specifically handled - the
 plain-item shape this was built and tested against covers the common case.
 */
 
-import {
-  resolveStatsAndClassifieds,
-  createSteamMarketLink,
-  isUnusualEffectIdUnresolved,
-  isPostsTfUnresolved,
-  stripStarMarker,
-  buildStnTradingHref,
-  buildPricedbSearchName,
-  buildGladiatorHref,
-} from "../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds, stripStarMarker } from "../../utils/tf2StatsLinks/index.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, needsKeyFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import { hasSteamApiKey } from "../../utils/tf2Schema.js";
 import {
   applyApiKeyHint,
+  applyEffectUnknownHint,
   applyLoadingState,
   fillPricedbSlot,
   POSTS_TF_KEY_HINT_TITLE,
@@ -197,17 +190,18 @@ function buildQuickLinkButton(label, href) {
 @description: A stats button joined to its site's classifieds search, as one
 split button: "{site}" opens stats, the 📰 half opens classifieds (the same
 📰 the Steam inventory, stntrading.eu and scrap.tf use for classifieds).
+Each half gets the "!" when its own search shows every Unusual effect.
 */
-function buildStatsClassifiedsPair(label, statsHref, classifiedsHref) {
+function buildStatsClassifiedsPair(label, statsHref, classifiedsHref, { effectUnknown = false, classifiedsEffectUnknown = false } = {}) {
   const pair = document.createElement("span");
   pair.className = PAIR_CLASS;
-  pair.appendChild(buildQuickLinkButton(label, statsHref));
+  pair.appendChild(applyEffectUnknownHint(buildQuickLinkButton(label, statsHref), effectUnknown));
 
   const classifieds = buildQuickLinkButton("📰", classifiedsHref);
   classifieds.classList.add(CLASSIFIEDS_ICON_CLASS);
   classifieds.title = `${label} classifieds`;
   classifieds.setAttribute("aria-label", `${label} classifieds`);
-  pair.appendChild(classifieds);
+  pair.appendChild(applyEffectUnknownHint(classifieds, classifiedsEffectUnknown));
   return pair;
 }
 
@@ -215,13 +209,14 @@ function buildStatsClassifiedsPair(label, statsHref, classifiedsHref) {
 @description: One row entry as an element: a real link, a stats + classifieds
 split button, or a non-link state from utils/linkButtonStates.js - the key
 hint (keyHintTitle) or pricedb.io's loading slot (loading), which
-fillPricedbSlot settles later. A plain span without Bootstrap's "disabled"
+fillPricedbSlot settles later. effectUnknown marks a link that searches every
+Unusual effect. A plain span without Bootstrap's "disabled"
 class, whose pointer-events: none would also block the hover text and the
 key hint's click.
 */
-function buildRowButton({ label, href, classifiedsHref, keyHintTitle, loading }) {
-  if (href && classifiedsHref) return buildStatsClassifiedsPair(label, href, classifiedsHref);
-  if (href) return buildQuickLinkButton(label, href);
+function buildRowButton({ label, href, classifiedsHref, keyHintTitle, loading, effectUnknown = false, classifiedsEffectUnknown = false }) {
+  if (href && classifiedsHref) return buildStatsClassifiedsPair(label, href, classifiedsHref, { effectUnknown, classifiedsEffectUnknown });
+  if (href) return applyEffectUnknownHint(buildQuickLinkButton(label, href), effectUnknown);
   const span = document.createElement("span");
   span.className = `btn btn-secondary btn-sm ${BUTTON_CLASS}`;
   if (keyHintTitle) {
@@ -278,45 +273,67 @@ async function addQuickLinksRow() {
   // the buttons built from this name directly (gladiator.tf, Steam Market).
   const itemNameRaw = stripStarMarker(buildItemNameRaw(itemName, qualityName, isNonCraftable));
 
-  const resolved = await resolveStatsAndClassifieds(itemNameRaw);
+  // mannco.store's titles keep an item's "The" ("The Team Captain",
+  // confirmed live).
+  const resolved = await resolveStatsAndClassifieds(itemNameRaw, { shownName: itemName });
   if (window.location.href !== signature) return;
 
-  // pricedb.io names an Unusual "{Effect} {Item}" (see buildPricedbSearchName).
-  const pricedbQueryName = buildPricedbSearchName(itemNameRaw, resolved.classifiedsFilters);
+  // pricedb.io and gladiator.tf search by the item's community name
+  // ("{Effect} {Item}" for an Unusual).
+  const pricedbQueryName = searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB);
   const hasKey = await hasSteamApiKey();
   if (window.location.href !== signature) return;
 
   ensureStyleInjected();
   document.querySelectorAll(`.${ROW_CLASS}`).forEach((el) => el.remove());
 
-  const unusualEffectIdUnresolved = isUnusualEffectIdUnresolved(resolved.classifiedsFilters);
-
   // Links that only a missing Steam Web API key blocks get the key hint
   // (utils/linkButtonStates.js); the stats prompt also covers posts.tf, so
   // posts.tf gets no hint of its own then. With a key saved, an unresolved
-  // link is just left out, since a key wouldn't help.
-  const statsNeedKey = (resolved.statsUnresolved || unusualEffectIdUnresolved) && !hasKey;
+  // link is just left out, since a key wouldn't help. Both stats pages need
+  // the same lookup, so either one's state stands for both.
+  const statsLinks = linksFor(resolved.itemIdentity);
+  const statsNeedKey = needsKeyFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS) && !hasKey;
 
   const buttons = [];
   if (statsNeedKey) buttons.push({ label: STATS_KEY_HINT_LABEL, keyHintTitle: STATS_KEY_HINT_TITLE });
-  if (resolved.bpStatsHref && !unusualEffectIdUnresolved) {
-    buttons.push({ label: "backpack.tf", href: resolved.bpStatsHref, classifiedsHref: resolved.classifiedsHref });
+  // An Unusual whose effect number isn't known keeps both halves, each
+  // searching every effect and marked so. The page shows no sheen or
+  // killstreaker, so the setting has nothing to filter.
+  for (const [label, destination, classifiedsDestination] of [
+    ["backpack.tf", DESTINATIONS.BACKPACK_TF_STATS, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS],
+    ["next.backpack.tf", DESTINATIONS.NEXT_BACKPACK_TF_STATS, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS],
+  ]) {
+    const href = hrefFor(statsLinks, destination);
+    if (!href) continue;
+    buttons.push({
+      label,
+      href,
+      classifiedsHref: hrefFor(statsLinks, classifiedsDestination),
+      effectUnknown: effectUnknownFor(statsLinks, destination),
+      classifiedsEffectUnknown: effectUnknownFor(statsLinks, classifiedsDestination),
+    });
   }
-  if (resolved.nextBpStatsHref && !unusualEffectIdUnresolved) {
-    buttons.push({ label: "next.backpack.tf", href: resolved.nextBpStatsHref, classifiedsHref: resolved.nextClassifiedsHref });
-  }
-  buttons.push({ label: "gladiator.tf", href: buildGladiatorHref(itemNameRaw) });
+  buttons.push({ label: "gladiator.tf", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR) });
   // pricedb.io's own lookup (up to a few requests) doesn't hold the whole
   // row back: its slot shows a loading state and settles once it answers.
   buttons.push({ label: "pricedb.io", loading: true });
-  if (resolved.postsTfHref) {
-    buttons.push({ label: "posts.tf", href: resolved.postsTfHref });
-  } else if (!hasKey && !statsNeedKey && isPostsTfUnresolved(resolved.classifiedsFilters, resolved.postsTfHref)) {
+  const postsTfLinks = linksFor(resolved.itemIdentity);
+  const postsTfHref = hrefFor(postsTfLinks, DESTINATIONS.POSTS_TF);
+  if (postsTfHref) {
+    buttons.push({ label: "posts.tf", href: postsTfHref, effectUnknown: effectUnknownFor(postsTfLinks, DESTINATIONS.POSTS_TF) });
+  } else if (!hasKey && !statsNeedKey && needsKeyFor(postsTfLinks, DESTINATIONS.POSTS_TF)) {
     buttons.push({ label: "posts.tf", keyHintTitle: POSTS_TF_KEY_HINT_TITLE });
   }
-  buttons.push({ label: "stntrading.eu", href: buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters) });
-  if (resolved.marketplaceHref) buttons.push({ label: "marketplace.tf", href: resolved.marketplaceHref });
-  if (resolved.classifiedsFilters) buttons.push({ label: "Steam Market", href: createSteamMarketLink(itemNameRaw, resolved.classifiedsFilters) });
+  buttons.push({ label: "stntrading.eu", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING) });
+  const marketplaceLinks = linksFor(resolved.itemIdentity);
+  const marketplaceHref = hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE);
+  if (marketplaceHref) {
+    buttons.push({ label: "marketplace.tf", href: marketplaceHref, effectUnknown: effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE) });
+  }
+  // The page shows no sheen or killstreaker, so the setting has nothing to filter.
+  const steamMarketHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STEAM_MARKET);
+  if (steamMarketHref) buttons.push({ label: "Steam Market", href: steamMarketHref });
   if (buttons.length === 0) return;
 
   const row = document.createElement("div");

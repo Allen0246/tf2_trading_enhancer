@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectCategoryFilter } from "../backpack.tf/oldUI/effectCategoryFilter/content.js";
+import { effectCategoryFilter } from "../backpack.tf/classicUI/effectCategoryFilter/content.js";
 import { __resetSchemaCacheForTests } from "../utils/tf2Schema.js";
 
 // See tests/nextUiEffectClassFilter.test.js's own header note on why this

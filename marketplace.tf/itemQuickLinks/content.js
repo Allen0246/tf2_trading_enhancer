@@ -17,7 +17,7 @@ pages, backpack.tf's own /stats pages) already uses a plain visible row for.
 Deliberately does NOT include: - marketplace.tf itself - this page IS
 marketplace.tf, same reasoning backpack.tf's own /stats page quick-links
 never link back to backpack.tf/next.backpack.tf either (see
-../../backpack.tf/oldUI/statsPageQuickLinks/content.js's own button list).
+../../backpack.tf/classicUI/statsPageQuickLinks/content.js's own button list).
 next.backpack.tf stats - marketplace.tf's own native "BackpackTF" button
 (#btnBackpackTFStats, confirmed live, right next to "Watch Item") already
 links there (confirmed live twice). Classic backpack.tf (a
@@ -54,29 +54,25 @@ visually bolted-on extra.
 
 import {
   resolveStatsAndClassifieds,
-  createSteamMarketLink,
-  isUnusualEffectIdUnresolved,
-  isPostsTfUnresolved,
   stripStarMarker,
-  buildTargetToolFullName,
   attributeNameForId,
   resolveIdByName,
-  buildClassifiedsLink,
   SHEEN_IDS,
   KILLSTREAKER_IDS,
-  buildStnTradingHref,
-  buildGladiatorHref,
 } from "../../utils/tf2StatsLinks/index.js";
 import { getEffectNameToIdMap, hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { QUALITY_NAME_BY_ID } from "../../utils/tf2Quality.js";
 import { resolveTargetToolNameFromTitle } from "../../utils/tf2StatsLinks/targetTool.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, needsKeyFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 import { isSheenKillstreakerFilterEnabled } from "../../utils/sheenKillstreakerFilterSetting.js";
 import {
   applyApiKeyHint,
   applyLoadingState,
+  applyEffectUnknownHint,
   fillPricedbSlot,
   POSTS_TF_KEY_HINT_TITLE,
+  STEAM_MARKET_KEY_HINT_TITLE,
   STATS_KEY_HINT_LABEL,
   STATS_KEY_HINT_TITLE,
 } from "../../utils/linkButtonStates.js";
@@ -184,7 +180,7 @@ const STYLE_TEXT = `
 
 const KILLSTREAK_TIER_PREFIXES = { 3: "Professional Killstreak ", 2: "Specialized Killstreak ", 1: "Killstreak ", 0: "" };
 
-// Same reconstruction ../../backpack.tf/oldUI/addPricedbButton/content.js's
+// Same reconstruction ../../backpack.tf/classicUI/addPricedbButton/content.js's
 // own buildItemNameRaw documents, just fed this page's own resolved
 // identity instead of a popover's data-* attributes.
 function buildItemNameRaw(itemName, qualityId, { isNonCraftable, killstreakTier, isAustralium, isFestivized, knownEffectName }) {
@@ -275,54 +271,6 @@ async function resolveEffectNameById(effectId) {
   return Object.keys(effectNameToId).find((name) => effectNameToId[name] === effectId) ?? null;
 }
 
-// Same "smaller local twin" ../../scrap.tf/scrapItemsTableLinks/content.js's
-// own buildMannStoreHref documents (this page has no full item "shape"
-// object, just resolveStatsAndClassifieds' own classifiedsFilters) - a
-// narrower search than the full Festivized/warpaint-aware version in
-// steamcommunity.com/shared/quickLinkButtons.js (scoped to steamcommunity.com,
-// so not importable here), but with its two parts that matter most:
-// - Australium: "Australium" belongs in the search text, with no quality
-//   param - confirmed live: "search=Australium+Rocket+Launcher&killstreak=
-//   Professional+Killstreak" for a Strange Professional Killstreak Australium
-//   Rocket Launcher. Searching filters.itemName alone ("Rocket Launcher")
-//   found the plain weapon.
-// - Target-item tool (Strangifier, Chemistry Set): the full name in the
-//   search, since filters.itemName is just the generic tool ("Strangifier")
-//   - confirmed live: "search=Ghastlierest+Gibus+Strangifier&quality=Unique".
-// - Killstreak tier: same param values as that full version's
-//   MANNSTORE_KILLSTREAK_PARAM_BY_TIER (confirmed live there); left out for
-//   a non-killstreak item.
-const MANNSTORE_KILLSTREAK_PARAM_BY_TIER = {
-  1: "Killstreak",
-  2: "Specialized Killstreak",
-  3: "Professional Killstreak",
-};
-
-function buildMannStoreHref(filters, itemNameRaw) {
-  const params = new URLSearchParams();
-  if (filters?.isAustralium) {
-    params.set("search", `Australium ${filters.itemName}`);
-  } else if (filters?.targetItemName) {
-    params.set("search", buildTargetToolFullName(filters.itemName, filters.targetItemName));
-    if (filters.quality) params.set("quality", filters.quality);
-  } else {
-    params.set("search", filters?.itemName ?? itemNameRaw);
-    if (filters?.quality) params.set("quality", filters.quality);
-  }
-  const killstreak = MANNSTORE_KILLSTREAK_PARAM_BY_TIER[filters?.killstreakTier];
-  if (killstreak) params.set("killstreak", killstreak);
-  // Same value the other mannco.store builders send for a Festivized item.
-  if (filters?.isFestivized) params.set("festivized", "Festivized");
-  // By name, same params as the shared Steam-side builder (confirmed live:
-  // "...&sheen=Hot+Rod&killstreaker=Incinerator"). The filter ids are null
-  // when Sheen/Killstreaker filtering is switched off.
-  const sheen = attributeNameForId(SHEEN_IDS, filters?.sheenId);
-  const killstreaker = attributeNameForId(KILLSTREAKER_IDS, filters?.killstreakerId);
-  if (sheen) params.set("sheen", sheen);
-  if (killstreaker) params.set("killstreaker", killstreaker);
-  return `https://mannco.store/tf2?${params.toString()}`;
-}
-
 function buildQuickLinkButton(label, href) {
   const link = document.createElement("a");
   link.href = href;
@@ -337,10 +285,10 @@ function buildQuickLinkButton(label, href) {
 @description: Joins a 📰 next.backpack.tf classifieds half onto
 marketplace.tf's own "BackpackTF" button, the same split look as this row's
 backpack.tf button. Kept in sync on every row rebuild: updated in place, or
-taken off again when there's no classifieds link to give (an Unusual whose
-effect id isn't known yet).
+taken off again when there's no classifieds link to give. effectUnknown: the
+search shows every Unusual effect (the "!" mark).
 */
-function syncNativeBackpackTfClassifieds(nativeButton, classifiedsHref) {
+function syncNativeBackpackTfClassifieds(nativeButton, classifiedsHref, effectUnknown = false) {
   let classifieds = document.querySelector(`.${NATIVE_CLASSIFIEDS_CLASS}`);
   if (!classifiedsHref) {
     classifieds?.remove();
@@ -358,19 +306,17 @@ function syncNativeBackpackTfClassifieds(nativeButton, classifiedsHref) {
     nativeButton.insertAdjacentElement("afterend", classifieds);
   }
   classifieds.href = classifiedsHref;
+  // The hint replaces the title; the aria-label keeps the name.
+  applyEffectUnknownHint(classifieds, effectUnknown);
+  if (!effectUnknown) classifieds.title = "next.backpack.tf classifieds";
   nativeButton.classList.add(NATIVE_JOINED_CLASS);
 }
 
-// The current item's classifieds filters, for the Item List's per-row
-// buttons; null while they shouldn't show (Sheen/Killstreaker filtering
-// switched off, nothing resolved yet, or an item shape - Kit, Fabricator,
-// War Paint, Decorated Weapon - whose filters aren't a plain item's).
+// The current item's identity, for the Item List's per-row buttons; null
+// while they shouldn't show (Sheen/Killstreaker filtering switched off, or
+// nothing resolved yet).
 let rowComboBase = null;
 let rowComboSignature = null;
-
-function isPlainItemFilters(filters) {
-  return !!filters?.itemName && !filters.killstreakKit && !filters.fabricatorKit && !filters.warPaintTool && !filters.decoratedWeapon;
-}
 
 /*
 @description: One Item List row's Sheen/Killstreaker. Read from the name
@@ -434,13 +380,20 @@ function syncItemListRowCombos() {
     const actionsCell = row.querySelector("td:last-child");
     if (!actionsCell) continue;
 
-    const filters = { ...rowComboBase, sheenId, killstreakerId };
-    const combo = [attributeNameForId(SHEEN_IDS, sheenId), attributeNameForId(KILLSTREAKER_IDS, killstreakerId)].filter(Boolean).join(" + ");
+    // The row's own sheen and killstreaker replace the item's (a row it
+    // doesn't show is no filter).
+    const sheen = attributeNameForId(SHEEN_IDS, sheenId);
+    const killstreaker = attributeNameForId(KILLSTREAKER_IDS, killstreakerId);
+    const links = linksFor({ ...rowComboBase, sheen, killstreaker });
+    const nextHref = hrefFor(links, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS);
+    const classicHref = hrefFor(links, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS);
+    if (!nextHref || !classicHref) continue;
+    const combo = [sheen, killstreaker].filter(Boolean).join(" + ");
     const pair = document.createElement("span");
     pair.className = ROW_COMBO_CLASS;
     pair.dataset.tf2teComboFor = rowComboSignature;
-    pair.appendChild(buildRowComboButton("📰 next", buildClassifiedsLink(filters, true), `next.backpack.tf classifieds: ${combo}`));
-    pair.appendChild(buildRowComboButton("📰 classic", buildClassifiedsLink(filters, false), `backpack.tf classifieds: ${combo}`));
+    pair.appendChild(buildRowComboButton("📰 next", nextHref, `next.backpack.tf classifieds: ${combo}`));
+    pair.appendChild(buildRowComboButton("📰 classic", classicHref, `backpack.tf classifieds: ${combo}`));
     actionsCell.appendChild(pair);
   }
 }
@@ -449,17 +402,18 @@ function syncItemListRowCombos() {
 @description: A stats button joined to its site's classifieds search, as one
 split button: "{site}" opens stats, the 📰 half opens classifieds (the same
 📰 the Steam inventory, stntrading.eu, scrap.tf and mannco.store use).
+Each half gets the "!" when its own search shows every Unusual effect.
 */
-function buildStatsClassifiedsPair(label, statsHref, classifiedsHref) {
+function buildStatsClassifiedsPair(label, statsHref, classifiedsHref, { effectUnknown = false, classifiedsEffectUnknown = false } = {}) {
   const pair = document.createElement("span");
   pair.className = PAIR_CLASS;
-  pair.appendChild(buildQuickLinkButton(label, statsHref));
+  pair.appendChild(applyEffectUnknownHint(buildQuickLinkButton(label, statsHref), effectUnknown));
 
   const classifieds = buildQuickLinkButton("📰", classifiedsHref);
   classifieds.classList.add(CLASSIFIEDS_ICON_CLASS);
   classifieds.title = `${label} classifieds`;
   classifieds.setAttribute("aria-label", `${label} classifieds`);
-  pair.appendChild(classifieds);
+  pair.appendChild(applyEffectUnknownHint(classifieds, classifiedsEffectUnknown));
   return pair;
 }
 
@@ -469,11 +423,12 @@ split button, or a non-link state from utils/linkButtonStates.js - the key
 hint (keyHintTitle) or pricedb.io's loading slot (loading), which
 fillPricedbSlot settles later. A plain span without Bootstrap's "disabled"
 class, whose pointer-events: none would also block the hover text and the
-key hint's click.
+key hint's click. effectUnknown marks a link that searches every Unusual
+effect (the link catalogue's effect-unknown mark).
 */
-function buildRowButton({ label, href, classifiedsHref, keyHintTitle, loading }) {
-  if (href && classifiedsHref) return buildStatsClassifiedsPair(label, href, classifiedsHref);
-  if (href) return buildQuickLinkButton(label, href);
+function buildRowButton({ label, href, classifiedsHref, keyHintTitle, loading, effectUnknown = false, classifiedsEffectUnknown = false }) {
+  if (href && classifiedsHref) return buildStatsClassifiedsPair(label, href, classifiedsHref, { effectUnknown, classifiedsEffectUnknown });
+  if (href) return applyEffectUnknownHint(buildQuickLinkButton(label, href), effectUnknown);
   const span = document.createElement("span");
   span.className = `btn btn-info btn-sm ${BUTTON_CLASS}`;
   if (keyHintTitle) {
@@ -527,19 +482,15 @@ async function addQuickLinksRow() {
   const knownEffectName = knownEffectId != null ? await resolveEffectNameById(knownEffectId) : null;
   if (titleContainer.dataset.tf2teQuickLinksSignature !== signature) return;
 
-  // Two names for an Unusual. resolveStatsAndClassifieds only takes its
-  // Unusual branch when the name contains the literal word "Unusual"
-  // ("Unusual Connoisseur's Cap"); handed "Phosphorous Connoisseur's Cap" it
-  // built a Unique item of that name (seen live: /stats/Unique/Phosphorous
-  // Connoisseur's Cap/...). gladiator.tf and pricedb.io want the effect in
-  // place of the word instead ("Phosphorous Connoisseur's Cap"). Same for
-  // every other item, where the two names are identical. stripStarMarker:
-  // the "★" clean-up mannco.store needed, harmless without a star.
+  // resolveStatsAndClassifieds only takes its Unusual branch when the name
+  // contains the literal word "Unusual" ("Unusual Connoisseur's Cap"); handed
+  // "Phosphorous Connoisseur's Cap" it built a Unique item of that name (seen
+  // live: /stats/Unique/Phosphorous Connoisseur's Cap/...). So the effect goes
+  // in separately; gladiator.tf and pricedb.io get the effect-first community
+  // name from the link catalogue. stripStarMarker: the "★" clean-up
+  // mannco.store needed, harmless without a star.
   const itemNameRaw = stripStarMarker(buildItemNameRaw(itemName, qualityId, { isNonCraftable, killstreakTier, isAustralium, isFestivized, knownEffectName: null }));
-  const searchName = stripStarMarker(buildItemNameRaw(itemName, qualityId, { isNonCraftable, killstreakTier, isAustralium, isFestivized, knownEffectName }));
 
-  // The resolver drops Sheen/Killstreaker itself when the user switched
-  // that filtering off in the popup.
   const resolved = await resolveStatsAndClassifieds(itemNameRaw, {
     knownEffectName,
     knownEffectId,
@@ -561,43 +512,68 @@ async function addQuickLinksRow() {
   ensureStyleInjected();
   document.querySelectorAll(`.${ROW_CLASS}`).forEach((el) => el.remove());
 
-  const unusualEffectIdUnresolved = isUnusualEffectIdUnresolved(resolved.classifiedsFilters);
-
-  syncNativeBackpackTfClassifieds(backpackTfButton, unusualEffectIdUnresolved ? null : resolved.nextClassifiedsHref);
+  // Classifieds searches filter by sheen and killstreaker only with that
+  // filtering switched on in the popup.
+  const classifiedsLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterOn });
+  syncNativeBackpackTfClassifieds(
+    backpackTfButton,
+    hrefFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    effectUnknownFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS)
+  );
 
   // The Item List's per-row buttons. Hidden with Sheen/Killstreaker
   // filtering switched off: every row would then search the same thing as
   // the buttons above.
-  const filters = resolved.classifiedsFilters;
-  rowComboBase = !unusualEffectIdUnresolved && isPlainItemFilters(filters) && sheenKillstreakerFilterOn ? filters : null;
+  rowComboBase = sheenKillstreakerFilterOn ? resolved.itemIdentity : null;
   rowComboSignature = signature;
   syncItemListRowCombos();
 
   // Links that only a missing Steam Web API key blocks get the key hint
   // (utils/linkButtonStates.js); the stats prompt also covers posts.tf, so
   // posts.tf gets no hint of its own then. With a key saved, an unresolved
-  // link is just left out, since a key wouldn't help.
-  const statsNeedKey = (resolved.statsUnresolved || unusualEffectIdUnresolved) && !hasKey;
+  // link is just left out, since a key wouldn't help. Both stats pages need
+  // the same lookup, so either one's state stands for both.
+  const statsLinks = linksFor(resolved.itemIdentity);
+  const statsNeedKey = needsKeyFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS) && !hasKey;
 
   const buttons = [];
   if (statsNeedKey) buttons.push({ label: STATS_KEY_HINT_LABEL, keyHintTitle: STATS_KEY_HINT_TITLE });
   // Classic backpack.tf only: next.backpack.tf stats is marketplace.tf's own
-  // native "BackpackTF" button (see this file's header note).
-  if (resolved.bpStatsHref && !unusualEffectIdUnresolved) {
-    buttons.push({ label: "backpack.tf", href: resolved.bpStatsHref, classifiedsHref: resolved.classifiedsHref });
+  // native "BackpackTF" button (see this file's header note). An Unusual
+  // whose effect number isn't known keeps both halves, each searching every
+  // effect and marked so.
+  const bpStatsHref = hrefFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS);
+  if (bpStatsHref) {
+    buttons.push({
+      label: "backpack.tf",
+      href: bpStatsHref,
+      classifiedsHref: hrefFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+      effectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    });
   }
-  buttons.push({ label: "gladiator.tf", href: buildGladiatorHref(searchName) });
+  buttons.push({ label: "gladiator.tf", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR) });
   // pricedb.io's own lookup (up to a few requests) doesn't hold the whole
   // row back: its slot shows a loading state and settles once it answers.
   buttons.push({ label: "pricedb.io", loading: true });
-  if (resolved.postsTfHref) {
-    buttons.push({ label: "posts.tf", href: resolved.postsTfHref });
-  } else if (!hasKey && !statsNeedKey && isPostsTfUnresolved(resolved.classifiedsFilters, resolved.postsTfHref)) {
+  const postsTfLinks = linksFor(resolved.itemIdentity);
+  const postsTfHref = hrefFor(postsTfLinks, DESTINATIONS.POSTS_TF);
+  if (postsTfHref) {
+    buttons.push({ label: "posts.tf", href: postsTfHref, effectUnknown: effectUnknownFor(postsTfLinks, DESTINATIONS.POSTS_TF) });
+  } else if (!hasKey && !statsNeedKey && needsKeyFor(postsTfLinks, DESTINATIONS.POSTS_TF)) {
     buttons.push({ label: "posts.tf", keyHintTitle: POSTS_TF_KEY_HINT_TITLE });
   }
-  buttons.push({ label: "stntrading.eu", href: buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters) });
-  buttons.push({ label: "mannco.store", href: buildMannStoreHref(resolved.classifiedsFilters, itemNameRaw) });
-  if (resolved.classifiedsFilters) buttons.push({ label: "Steam Market", href: createSteamMarketLink(itemNameRaw, resolved.classifiedsFilters) });
+  buttons.push({ label: "stntrading.eu", href: hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING) });
+  const mannStoreHref = hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterOn }), DESTINATIONS.MANNCO_STORE);
+  if (mannStoreHref) buttons.push({ label: "mannco.store", href: mannStoreHref });
+  const steamMarketLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterOn });
+  const steamMarketHref = hrefFor(steamMarketLinks, DESTINATIONS.STEAM_MARKET);
+  if (steamMarketHref) buttons.push({ label: "Steam Market", href: steamMarketHref });
+  // The name comes from marketplace.tf's BackpackTF link, which drops an
+  // item's "The": a bare name the schema couldn't settle needs the key.
+  else if (!hasKey && needsKeyFor(steamMarketLinks, DESTINATIONS.STEAM_MARKET)) {
+    buttons.push({ label: "Steam Market", keyHintTitle: STEAM_MARKET_KEY_HINT_TITLE });
+  }
   if (buttons.length === 0) return;
 
   const row = document.createElement("div");
@@ -616,7 +592,7 @@ async function addQuickLinksRow() {
   freshTitleContainer.insertAdjacentElement("afterend", row);
 
   fillPricedbSlot(pricedbSlot, {
-    lookup: () => searchPricedbSkuStatus(searchName),
+    lookup: () => searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)),
     buildLink: (href) => buildQuickLinkButton("pricedb.io", href),
     isCurrent: () => titleContainer.dataset.tf2teQuickLinksSignature === signature && row.isConnected,
   });

@@ -20,7 +20,14 @@ import {
 function createFakeElement() {
   return {
     style: {},
+    dataset: {},
     children: [],
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    querySelector() {
+      return null;
+    },
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -34,6 +41,7 @@ function createFakeElement() {
 function installFakeDocument({ querySelector } = {}) {
   global.document = {
     createElement: () => createFakeElement(),
+    createElementNS: () => createFakeElement(),
     querySelector: querySelector || (() => null),
   };
 }
@@ -107,6 +115,28 @@ test("createStatsRow returns null when statsHref, classifiedsHref, and historyHr
   assert.equal(createStatsRow("backpack.tf", null, null), null);
   assert.equal(createStatsRow("backpack.tf", "", ""), null);
   assert.equal(createStatsRow("backpack.tf", null, null, null), null);
+});
+
+test("createStatsRow marks the stats icon when its page shows every Unusual effect, and only then", () => {
+  installFakeDocument();
+  const marked = createStatsRow("backpack.tf", "https://backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable", null, null, { statsEffectUnknown: true });
+  const statsLink = marked.children.find((child) => child.href);
+  assert.equal(statsLink.dataset.tf2teEffectUnknown, "1");
+  assert.match(statsLink.title, /every effect/);
+  const plain = createStatsRow("backpack.tf", "https://backpack.tf/stats", null);
+  const plainLink = plain.children.find((child) => child.href);
+  assert.equal(plainLink.title, "backpack.tf stats");
+  assert.equal(plainLink.dataset.tf2teEffectUnknown, undefined);
+});
+
+test("createStatsRow marks the 📰 on its own when the classifieds search shows every Unusual effect (a skin's stats page has no effect)", () => {
+  installFakeDocument();
+  const row = createStatsRow("backpack.tf", "https://backpack.tf/stats", "https://backpack.tf/classifieds?item=Black+Box", null, { classifiedsEffectUnknown: true });
+  const [statsLink, classifiedsLink] = row.children.filter((child) => child.href);
+  assert.equal(statsLink.dataset.tf2teEffectUnknown, undefined);
+  assert.equal(classifiedsLink.textContent.startsWith("📰"), true);
+  assert.equal(classifiedsLink.dataset.tf2teEffectUnknown, "1");
+  assert.match(classifiedsLink.title, /every effect/);
 });
 
 test("createStatsRow includes exactly one link (the stats link) when only statsHref is given", () => {

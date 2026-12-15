@@ -24,6 +24,7 @@ isKillstreakToolName).
 import { SHEEN_IDS, KILLSTREAKER_IDS, SPELL_IDS, PAINT_IDS } from "../../../utils/tf2StatsLinks/index.js";
 import { QUALITY_NAME_BY_ID } from "../../../utils/tf2Quality.js";
 import { WEAR_TIER_IDS } from "../../../utils/warpaints.js";
+import { KILLSTREAK_TIER_PREFIXES } from "../../../utils/killstreakTiers.js";
 
 // Confirmed live against the tooltip's own Classifieds button:
 // <a href="/classifieds?itemName=...&quality=11" class="btn btn-outline-brand btn-item-tooltip">
@@ -73,6 +74,14 @@ export function readClassifiedsAnchorParams(classifiedsAnchor) {
     // carries the word itself.
     isAustralium: url.searchParams.get("australium") === "1",
     knownEffectId: particleParam && particleParam !== "none" ? Number(particleParam) : null,
+    // Strange tracking on another quality adds elevatedQuality=11 (Strange's
+    // quality id) to the item's own quality (confirmed live: quality=5 on
+    // Strange Jellyfish Field Lil' Bitey, 3 and 1 on Strange Vintage and
+    // Strange Genuine Camera Beard).
+    isStrangeElevated: url.searchParams.get("elevatedQuality") === "11",
+    // next.backpack.tf's classifieds write craftable=0 for a Non-Craftable
+    // item; its stats pages craftable=false. Either counts.
+    isNonCraftable: ["0", "false"].includes(url.searchParams.get("craftable")),
   };
 }
 
@@ -159,7 +168,8 @@ export function killstreakTierFromAttributes(knownSheenName, knownKillstreakerNa
   return 0;
 }
 
-export const KILLSTREAK_TIER_PREFIXES = { 3: "Professional Killstreak ", 2: "Specialized Killstreak ", 1: "Killstreak ", 0: "" };
+// Tier -> item name prefix; kept exported here for this folder's importers.
+export { KILLSTREAK_TIER_PREFIXES };
 
 /*
 @description: Rebuilds the quality-prefixed display name (e.g. "Strange
@@ -169,12 +179,22 @@ resolveClassifiedsFilters strips back apart (quality, Festivized,
 Killstreak, Australium). Unique, or an unrecognized quality id, gets no
 quality prefix. "Australium" is re-embedded as a literal word because the
 anchor only carries it as its own param (see #144).
+
+isStrangeElevated (readClassifiedsAnchorParams): Strange tracking on another
+quality keeps "Strange " in front, as Steam's market name does ("Strange
+Unusual Lil' Bitey", "Strange Vintage Camera Beard").
 */
-export function buildItemNameRaw(itemName, qualityId, { isFestivized = false, killstreakPrefix = "", isAustralium = false } = {}) {
+export function buildItemNameRaw(
+  itemName,
+  qualityId,
+  { isFestivized = false, killstreakPrefix = "", isAustralium = false, isStrangeElevated = false, isNonCraftable = false } = {},
+) {
   const qualityName = QUALITY_NAME_BY_ID[qualityId];
+  const craftPrefix = isNonCraftable ? "Non-Craftable " : "";
   const prefixed = `${isFestivized ? "Festivized " : ""}${killstreakPrefix}${isAustralium ? "Australium " : ""}${itemName}`;
-  if (!qualityName || qualityName === "Unique") return prefixed;
-  return `${qualityName} ${prefixed}`;
+  if (!qualityName || qualityName === "Unique") return `${craftPrefix}${prefixed}`;
+  const strangePrefix = isStrangeElevated && qualityName !== "Strange" ? "Strange " : "";
+  return `${craftPrefix}${strangePrefix}${qualityName} ${prefixed}`;
 }
 
 /*
@@ -188,10 +208,11 @@ that way. Effect/Killstreak words are deliberately not embedded
 prefix match would fail); callers pass them as resolveStatsAndClassifieds'
 known* options instead.
 */
-export function buildDecoratedWeaponNameRaw(skinName, itemName, qualityId, wearTier) {
+export function buildDecoratedWeaponNameRaw(skinName, itemName, qualityId, wearTier, isNonCraftable = false) {
   const qualityName = QUALITY_NAME_BY_ID[qualityId];
   const qualityPrefix = qualityName === "Strange" || qualityName === "Unusual" ? `${qualityName} ` : "";
-  return `${qualityPrefix}${skinName}${itemName} (${wearTier})`;
+  // matchDecoratedWeapon strips a leading "Non-Craftable " first.
+  return `${isNonCraftable ? "Non-Craftable " : ""}${qualityPrefix}${skinName}${itemName} (${wearTier})`;
 }
 
 // A Kit's (or Fabricator's) tier is baked into its catalog NAME, not an

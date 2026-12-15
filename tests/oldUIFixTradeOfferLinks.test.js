@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TRADE_LINK_CLICKS_STORAGE_KEY, tradeLinkFingerprint } from "../utils/tradeLinkTrust.js";
-import { fixTradeOfferLinks } from "../backpack.tf/oldUI/fixTradeOfferLinks/content.js";
+import { fixTradeOfferLinks } from "../backpack.tf/classicUI/fixTradeOfferLinks/content.js";
 
 // Minimal hand-rolled fake DOM (see tests/fixTradeOfferLinks.test.js's own
 // header comment, and tests/sellDuplicates.test.js's, for why this repo

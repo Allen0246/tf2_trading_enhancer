@@ -532,7 +532,53 @@ test("update() ignores a stale (superseded) resolution - only the most recently 
 
 // Seen live: a Taunt Unusualifier's tile title is just "Unusualifier", with the
 // target taunt's icon as the tile picture.
-test("update() titles a Taunt Unusualifier with its target taunt, while gladiator.tf keeps the plain search", async () => {
+const UNKNOWN_TAUNT_STYLE = "opacity:1;background-image:url(https://steamcdn-a.akamaihd.net/apps/440/icons/taunt_never_heard_of.dfb3285b.png);";
+
+async function unusualifierCardButtons(storage) {
+  const originalGet = globalThis.chrome.storage.local.get;
+  globalThis.chrome.storage.local.get = async () => storage;
+  __resetSchemaCacheForTests();
+  try {
+    const { update } = createItemCard();
+    await update("Unusualifier", fakeItemEl({ classes: ["quality5", "uncraft"], defindex: "9258", style: UNKNOWN_TAUNT_STYLE }));
+    await flush();
+    const cardEl = document.documentElement.querySelector("#tf2te-item-card");
+    const buttons = [];
+    const walk = (el) => (el.tagName === "A" || el.tagName === "SPAN" ? buttons.push(el) : (el.children ?? []).forEach(walk));
+    cardEl.querySelector(".tf2te-item-card-btns").children.forEach(walk);
+    return { title: cardEl.querySelector(".tf2te-item-card-name").textContent, buttons };
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
+  }
+}
+
+// Without a Steam key the taunt can't be read off the icon: the buttons named
+// after it show the key hint, posts.tf shows none, and no button is marked
+// "effect unknown" (an Unusualifier has no effect).
+test("REGRESSION: an Unusualifier whose taunt can't be read: key hints, no posts.tf link, no effect mark", async () => {
+  const { title, buttons } = await unusualifierCardButtons({});
+  assert.equal(title, "Unusualifier");
+  const byLabel = (label) => buttons.find((b) => b.textContent.startsWith(label));
+  for (const label of ["gladiator.tf", "stntrading.eu", "Steam Market"]) {
+    assert.equal(byLabel(label)?.dataset.tf2teNeedsKey, "1", label);
+  }
+  assert.equal(byLabel("posts.tf"), undefined);
+  assert.equal(buttons.some((b) => b.dataset?.tf2teEffectUnknown === "1" || /every Unusual effect/i.test(b.title ?? "")), false);
+  assert.match(byLabel("mannco.store")?.href ?? "", /search=Unusualifier/);
+});
+
+test("an Unusualifier whose taunt isn't in the schema, with a key saved: those buttons are left out, not key hints", async () => {
+  const { buttons } = await unusualifierCardButtons({
+    steamApiKey: "x",
+    tf2SchemaCache: { itemNameToDefindex: {}, defindexToItemName: {}, effectNameToId: {}, tauntIconToItemName: {}, fetchedAt: Date.now(), schemaShapeVersion: 4 },
+  });
+  const labels = buttons.map((b) => b.textContent);
+  for (const label of ["gladiator.tf", "stntrading.eu", "Steam Market"]) assert.equal(labels.some((l) => l.startsWith(label)), false, label);
+  assert.equal(buttons.some((b) => b.dataset?.tf2teNeedsKey === "1" && !b.textContent.includes("stats")), false);
+});
+
+test("update() titles a Taunt Unusualifier with its target taunt, while gladiator.tf searches its full name", async () => {
   const originalGet = globalThis.chrome.storage.local.get;
   globalThis.chrome.storage.local.get = async () => ({
     tf2SchemaCache: {
@@ -561,7 +607,9 @@ test("update() titles a Taunt Unusualifier with its target taunt, while gladiato
     assert.equal(cardEl.querySelector(".tf2te-item-card-name").textContent, "Unusualifier (Taunt: The Bunnyhopper)");
     const links = cardEl.querySelector(".tf2te-item-card-btns").querySelectorAll("a");
     const gladiator = links.find((a) => a.textContent === "gladiator.tf");
-    assert.equal(gladiator.href, "https://gladiator.tf/sales?item=Unusual+Unusualifier");
+    // The community name: pricedb.io lists each one by name and target
+    // ("Non-Craftable Unusual Taunt: Bad Pipes Unusualifier", seen in its search).
+    assert.equal(gladiator.href, "https://gladiator.tf/sales?item=Non-Craftable+Unusual+Taunt%3A+The+Bunnyhopper+Unusualifier");
   } finally {
     globalThis.chrome.storage.local.get = originalGet;
     __resetSchemaCacheForTests();

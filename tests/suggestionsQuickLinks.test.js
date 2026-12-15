@@ -415,6 +415,87 @@ test("snapshot uses the resolved effect name for an Unusual, same as gladiator.t
   }
 });
 
+// Confirmed live: this page's URL says "item=All-Father" and it has no
+// heading to read (backpack.tf shows "The All-Father" elsewhere), so the
+// schema's own name is where the "The" comes from.
+test("REGRESSION: the snapshot link takes an item's 'The' from the schema's own name", async () => {
+  const originalGet = globalThis.chrome.storage.local.get;
+  globalThis.chrome.storage.local.get = async () => ({
+    tf2SchemaCache: {
+      itemNameToDefindex: { "The All-Father": 647 },
+      defindexToItemName: {},
+      effectNameToId: {},
+      fetchedAt: Date.now(),
+      schemaShapeVersion: 4,
+    },
+  });
+
+  try {
+    const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+    __resetSchemaCacheForTests();
+
+    for (const [quality, expected] of [
+      ["Unique", "The%20All-Father"],
+      // A quality word in front: unchanged.
+      ["Strange", "Strange%20All-Father"],
+    ]) {
+      installGlobals({ href: `https://next.backpack.tf/suggestions/create?item=All-Father&quality=${quality}`, sku: null });
+      const { editor } = buildEditorPage();
+      global.document = makeDocument([editor]);
+
+      suggestionsQuickLinks();
+      await flush();
+
+      assert.equal(getQuickLink("snapshot")?.href, `https://next.backpack.tf/classifieds/snapshots/${expected}`);
+    }
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+    __resetSchemaCacheForTests();
+  }
+});
+
+test("with no schema (no Steam API key), a bare name's snapshot button asks for the key instead of guessing the name", async () => {
+  const originalGet = globalThis.chrome.storage.local.get;
+  globalThis.chrome.storage.local.get = async () => ({});
+
+  try {
+    const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+    __resetSchemaCacheForTests();
+
+    installGlobals({ href: "https://next.backpack.tf/suggestions/create?item=All-Father&quality=Unique", sku: null });
+    const { editor } = buildEditorPage();
+    global.document = makeDocument([editor]);
+
+    suggestionsQuickLinks();
+    await flush();
+
+    // First in the row, as always (this fake DOM drops a label's own text
+    // once an icon is appended, so it's found by position).
+    const snapshot = getQuickLinks()[0];
+    assert.ok(snapshot, "the snapshot button is still there");
+    assert.equal(snapshot.getAttribute("href") ?? null, null);
+    assert.equal(snapshot.dataset.tf2teNeedsKey, "1");
+    assert.match(snapshot.title, /Steam Web API key/);
+    // The other buttons are untouched.
+    assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=All-Father");
+
+    // A Strange can't carry a "The", so it needs no key: a plain link.
+    installGlobals({ href: "https://next.backpack.tf/suggestions/create?item=All-Father&quality=Strange", sku: null });
+    const strangePage = buildEditorPage();
+    global.document = makeDocument([strangePage.editor]);
+
+    suggestionsQuickLinks();
+    await flush();
+
+    assert.equal(getQuickLink("snapshot")?.href, "https://next.backpack.tf/classifieds/snapshots/Strange%20All-Father");
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+    __resetSchemaCacheForTests();
+  }
+});
+
 test("does nothing on any page other than /suggestions/create, even with a matching item/quality URL", async () => {
   installGlobals({ href: "https://next.backpack.tf/stats?item=Medi+Gun&quality=Strange" });
   const { editor } = buildEditorPage();

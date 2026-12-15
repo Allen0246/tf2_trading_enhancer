@@ -97,7 +97,7 @@ export async function findSkinNamePrefix(text) {
 @description: The reverse direction of findSkinNamePrefix above - finds
 every known skin name that the given (partial, as-you-type) text is itself a
 prefix of, e.g. "coff" -> ["Coffin Nail"]. Used by
-../backpack.tf/oldUI/premiumSearchSkinAutocomplete/content.js for the
+../backpack.tf/classicUI/premiumSearchSkinAutocomplete/content.js for the
 Premium "Build a Search" modal's own Texture Name field, which requires an
 exact skin name and gives no suggestions of its own. Returns [] for an empty
 prefix (matching, not suggesting, everything isn't useful) - not

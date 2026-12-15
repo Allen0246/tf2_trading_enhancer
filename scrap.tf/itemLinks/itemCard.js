@@ -13,7 +13,7 @@ import {
   insertPostsTfResult,
   insertPostsTfPlaceholder,
 } from "./resolveItemDetails.js";
-import { applyApiKeyHint, applyLoadingState, startRetryCountdown, stopRetryCountdown } from "../../utils/linkButtonStates.js";
+import { applyApiKeyHint, applyEffectUnknownHint, applyLoadingState, startRetryCountdown, stopRetryCountdown } from "../../utils/linkButtonStates.js";
 
 const ITEM_CARD_STYLE = `
   #tf2te-item-card{
@@ -188,7 +188,7 @@ export function createItemCard() {
 
     const {
       displayName, qualityColor, level, isFestivized, killstreakTierName, paintName, paintColor, effectName, spellName, sheenName, killstreakerName, skinLabel, isUncraft, links,
-      pricedbPromise, lookupPricedb, postsTfPromise, postsTfApplies, statsUnresolved, classifiedsHref, nextClassifiedsHref,
+      pricedbPromise, lookupPricedb, postsTfPromise, postsTfApplies, statsUnresolved, classifieds, nextClassifieds,
     } = await resolveItemDetails(name, itemEl);
 
     if (token !== updateToken) return; // a newer item was selected while this resolved
@@ -231,9 +231,9 @@ export function createItemCard() {
 
     // Pair a classifieds-search shortcut icon with each respective stats
     // button, instead of giving them their own separately-spaced buttons.
-    const classifiedsHrefByLabel = {
-      "backpack.tf stats": classifiedsHref,
-      "next.backpack.tf stats": nextClassifiedsHref,
+    const classifiedsByLabel = {
+      "backpack.tf stats": classifieds,
+      "next.backpack.tf stats": nextClassifieds,
     };
 
     // This exact asset's history page on each site (/item/{assetid}); the
@@ -253,8 +253,9 @@ export function createItemCard() {
     // icon, click opens the key settings) and a pricedb.io rate limit
     // (rateLimitedUntil: countdown, then retryPricedb). The countdown counts
     // to a fixed time, so a redraw mid-countdown carries on rather than
-    // restarting.
-    function createLinkButton({ label, href, title, needsKey, rateLimitedUntil, loading }) {
+    // restarting. A link with effectUnknown searches every Unusual effect
+    // and is marked so (applyEffectUnknownHint).
+    function createLinkButton({ label, href, title, needsKey, rateLimitedUntil, loading, effectUnknown = false }) {
       if (loading) {
         const btn = document.createElement("span");
         btn.className = "btn";
@@ -288,6 +289,7 @@ export function createItemCard() {
         btn.target = "_blank";
       }
       if (title) btn.title = title;
+      if (href) applyEffectUnknownHint(btn, effectUnknown);
       return btn;
     }
 
@@ -298,7 +300,8 @@ export function createItemCard() {
         const { label } = currentLinks[i];
         const btn = createLinkButton(currentLinks[i]);
 
-        const pairedClassifiedsHref = classifiedsHrefByLabel[label];
+        const pairedClassifieds = classifiedsByLabel[label];
+        const pairedClassifiedsHref = pairedClassifieds?.href;
         const pairedHistoryHref = historyHrefByLabel[label];
         // stntrading.eu and Steam Market (already always adjacent in
         // resolveItemDetails.js's own links array, right before Steam
@@ -321,6 +324,7 @@ export function createItemCard() {
             classifiedsBtn.title = "Browse classifieds listings";
             classifiedsBtn.href = pairedClassifiedsHref;
             classifiedsBtn.target = "_blank";
+            applyEffectUnknownHint(classifiedsBtn, pairedClassifieds.effectUnknown);
             group.appendChild(classifiedsBtn);
           }
 

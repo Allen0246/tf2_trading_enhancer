@@ -2,7 +2,7 @@
 @description: Adds a "class filter" dropdown to a next.backpack.tf specific
 -effect page (e.g. /effects/Burning%20Flames) OR specific-War-Paint page
 (e.g. /war-paints/Mosaic) - same idea as
-../../oldUI/effectClassFilter/content.js, but built completely differently:
+../../classicUI/effectClassFilter/content.js, but built completely differently:
 confirmed live, an item tile here carries NO class signal of its own at all
 (no data-class, no icon, no visible text - unlike classic UI's tiles). The
 only usable signal is the item's own name (read off its `href`'s own "item"

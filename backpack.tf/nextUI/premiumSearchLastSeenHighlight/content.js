@@ -1,6 +1,6 @@
 /*
 @description: next.backpack.tf's own equivalent of
-../../oldUI/premiumSearchLastSeenHighlight/content.js - same TWO independent
+../../classicUI/premiumSearchLastSeenHighlight/content.js - same TWO independent
 signals, layered together (different CSS targets, no conflict), a legend
 strip explaining both, and a combined tooltip on every row carrying the
 exact per-row numbers:
@@ -221,7 +221,7 @@ const FILTER_BOX_SELECTOR = ".item-filter";
 // `.item-filter` isn't confirmed unique to this page (other next.backpack.tf
 // pages likely have their own filter bars using the same generic component
 // class) - a pathname check keeps this from inserting anywhere else, same
-// reasoning ../../oldUI/unusualCategoryFilter/content.js's own header note already
+// reasoning ../../classicUI/unusualCategoryFilter/content.js's own header note already
 // documents for a similar "DOM signal alone isn't reliable" case. Re-read on
 // every call, not cached - next.backpack.tf is a Vue SPA that can navigate
 // here without a full page reload.

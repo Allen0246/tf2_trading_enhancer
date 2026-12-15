@@ -15,7 +15,7 @@ already carries a clean item name + quality NAME + Unusual effect id
 (priceindex) + Killstreak tier (killstreakTier) as their own separate
 params, no special-attribute-row scanning needed at all for these item
 types. Unlike classic backpack.tf's own /stats page (see
-../../oldUI/statsPageQuickLinks/content.js), there's no native
+../../classicUI/statsPageQuickLinks/content.js), there's no native
 killstreak-tier tab control here to relocate - a different item variant is
 reached by navigating to a different killstreakTier param value directly
 (confirmed live: no other UI for it found on this page).
@@ -56,7 +56,7 @@ could overlap the Trends numbers).
 Also builds a killstreak-tier switcher (No Kit/Normal KS/Specialized
 KS/Professional KS), sitting above the quick-links row in the same controls
 wrap. Unlike classic backpack.tf's own version
-(../../oldUI/statsPageQuickLinks/content.js), there's no NATIVE control here
+(../../classicUI/statsPageQuickLinks/content.js), there's no NATIVE control here
 to relocate (confirmed live - none found on this page), so this one is built
 from scratch: four plain links, each the CURRENT URL with only
 "killstreakTier" swapped (every other param - item, quality, priceindex -
@@ -73,21 +73,30 @@ already established for next.backpack.tf's classifieds page, applied here to
 buildKillstreakTabBar's own tabs instead of separate pill buttons.
 
 STN (stntrading.eu) also added to the quick-links row, right before
-marketplace.tf, same relative placement and same confirmed-live href shape
-(utils/tf2StatsLinks/index.js's buildStnTradingHref) every other port of
-this button already uses. Unlike
-marketplace.tf/posts.tf/pricedb.io, never omitted - buildSteamMarketName
-always produces SOME reasonable link off itemNameRaw alone, even when
-classifiedsFilters itself came back null.
+marketplace.tf, same relative placement and the same link (from the link
+catalogue) every other port of this button uses. Unlike
+marketplace.tf/posts.tf/pricedb.io, never omitted: the catalogue gives a link
+whenever the item's name is known, even when an Unusual's effect couldn't be resolved.
 */
 
-import { resolveStatsAndClassifieds, buildStnTradingHref, buildGladiatorHref } from "../../../utils/tf2StatsLinks/index.js";
+import { resolveStatsAndClassifieds } from "../../../utils/tf2StatsLinks/index.js";
+import { settleTakesThe } from "../../../utils/tf2StatsLinks/itemIdentity.js";
 import { getEffectNameToIdMap } from "../../../utils/tf2Schema.js";
 import { QUALITY_ID_BY_NAME } from "../../../utils/tf2Quality.js";
 import { searchPricedbSkuStatus } from "../../../utils/pricedb.js";
-import { buildMannStoreHref } from "../addMannStoreButton/content.js";
-import { applyLoadingState, fillPricedbSlot } from "../../../utils/linkButtonStates.js";
+import { linksFor, hrefFor, needsKeyFor, searchNameFor, effectUnknownFor, DESTINATIONS } from "../../../utils/tf2StatsLinks/linkCatalogue.js";
+import {
+  applyLoadingState,
+  fillPricedbSlot,
+  applyEffectUnknownHint,
+  applyApiKeyHint,
+  postsTfNeedsApiKey,
+  applyPostsTfKeyHint,
+  SNAPSHOT_KEY_HINT_TITLE,
+  STEAM_MARKET_KEY_HINT_TITLE,
+} from "../../../utils/linkButtonStates.js";
 import { KILLSTREAK_TIER_PREFIXES } from "../shared/tooltipItemDetails.js";
+import { KILLSTREAK_TIERS } from "../../../utils/killstreakTiers.js";
 
 // Exported - ../suggestionsQuickLinks/content.js reuses this same style
 // injection, class naming, and identity/href-building logic wholesale for
@@ -109,6 +118,14 @@ const KS_TAB_ACTIVE_CLASS = "tf2te-stats-ks-tab--active";
 const ITEM_INFO_TITLE_TEXT = "Item Information";
 const HEADER_TITLE_SELECTOR = ".card__header__title";
 const CARD_CONTENT_SELECTOR = ".card__content";
+// The item's name as the card shows it, e.g. "The Sub Zero Suit" (confirmed
+// live, the same heading ../copyItemName/content.js reads). Only looked up
+// inside the Item Information card's own content, so a plain utility-class
+// h2 elsewhere on the page is never read.
+const ITEM_NAME_HEADING_SELECTOR = "h2.m-0.mb-2";
+// How long the row waits for the heading to show this item's name when
+// nothing else settled the item's "The" (see waitForHeadingTakesThe).
+export const HEADING_WAIT_MS = 3000;
 
 export function ensureStyleInjected() {
   if (document.getElementById(STYLE_ID)) return;
@@ -180,7 +197,7 @@ export function ensureStyleInjected() {
 }
 
 // Created once per item card (own idempotent lookup, same "find or build"
-// shape ../../oldUI/statsPageQuickLinks/content.js's own ensureControlsWrap
+// shape ../../classicUI/statsPageQuickLinks/content.js's own ensureControlsWrap
 // uses) - holds the killstreak-tier switcher above the quick-links row.
 function ensureControlsWrap(content) {
   let wrap = content.querySelector(`.${CONTROLS_WRAP_CLASS}`);
@@ -191,8 +208,6 @@ function ensureControlsWrap(content) {
   return wrap;
 }
 
-const KS_TIER_LABELS = { 0: "No Kit", 1: "Normal KS", 2: "Specialized KS", 3: "Professional KS" };
-const KS_TIER_VALUES = Object.keys(KS_TIER_LABELS);
 
 // Clears only the two corners that touch an adjacent tab in the group,
 // leaving the outermost corners (first tab's own left side, last tab's own
@@ -217,16 +232,15 @@ function applyGroupedCorners(el, index, total) {
 function buildKillstreakTabBar(currentTier) {
   const wrap = document.createElement("div");
   wrap.className = KS_TAB_LIST_CLASS;
-  Object.entries(KS_TIER_LABELS).forEach(([tierStr, label], index) => {
-    const tier = Number(tierStr);
+  KILLSTREAK_TIERS.forEach(({ tier, label }, index) => {
     const url = new URL(window.location.href);
-    url.searchParams.set("killstreakTier", tierStr);
+    url.searchParams.set("killstreakTier", String(tier));
 
     const link = document.createElement("a");
     link.href = url.toString();
     link.textContent = label;
     link.className = tier === currentTier ? `${KS_TAB_CLASS} ${KS_TAB_ACTIVE_CLASS}` : KS_TAB_CLASS;
-    applyGroupedCorners(link, index, KS_TIER_VALUES.length);
+    applyGroupedCorners(link, index, KILLSTREAK_TIERS.length);
     // Overlaps the adjacent tab's own border by 1px instead of sitting flush
     // against it - same standard button-group trick avoiding a doubled-
     // thickness seam where two 1px borders would otherwise stack.
@@ -306,31 +320,65 @@ export function resolveIdentityFromUrl(href = window.location.href) {
   const isAustralium = australiumRaw === "1" || australiumRaw === "true";
   const australiumPrefix = isAustralium ? "Australium " : "";
 
+  // Strange tracking on another quality (confirmed live, backpack.tf's own
+  // links: ?item=Camera Beard&quality=Vintage&elevatedQuality=Strange).
+  const strangePrefix = qualityName !== "Strange" && params.get("elevatedQuality") === "Strange" ? "Strange " : "";
+  // craftable=false (confirmed live on a Kit's stats page); "0" as
+  // next.backpack.tf's classifieds write it, just in case.
+  const isNonCraftable = ["false", "0"].includes(params.get("craftable"));
+  const craftPrefix = isNonCraftable ? "Non-Craftable " : "";
   const itemNameRaw =
     qualityName === "Unique"
-      ? `${killstreakPrefix}${australiumPrefix}${itemName}`
-      : `${qualityName} ${killstreakPrefix}${australiumPrefix}${itemName}`;
+      ? `${craftPrefix}${killstreakPrefix}${australiumPrefix}${itemName}`
+      : `${craftPrefix}${strangePrefix}${qualityName} ${killstreakPrefix}${australiumPrefix}${itemName}`;
 
-  return { itemName, qualityId, itemNameRaw, knownEffectId, killstreakTier, isAustralium };
+  // Only an explicit tradable=0 (not confirmed live) hides Steam Market.
+  const isTradable = params.get("tradable") !== "0";
+
+  return { itemName, qualityId, itemNameRaw, knownEffectId, killstreakTier, isAustralium, isTradable, isNonCraftable };
 }
 
-// next.backpack.tf's own classifieds price-history page for this exact item
-// name - confirmed live:
-// "https://next.backpack.tf/classifieds/snapshots/Strange%20Medi%20Gun"
-// (itemNameRaw itself, path-segment encoded - a plain encodeURIComponent,
-// unlike buildStnTradingHref's own "+"-joined query param below). Needs no
-// lookup at all (same as gladiator.tf/mannco.store), so it's never omitted
-// - exported for ../suggestionsQuickLinks/content.js to reuse too.
-export function buildSnapshotHref(itemNameRaw) {
-  return `https://next.backpack.tf/classifieds/snapshots/${encodeURIComponent(itemNameRaw)}`;
+// The heading's text in the current Item Information card (found fresh: an
+// in-app navigation can replace the card).
+function readHeadingText(fallbackContent) {
+  const content = findItemInfoCardContent() || fallbackContent;
+  return content?.querySelector(ITEM_NAME_HEADING_SELECTOR)?.textContent ?? null;
+}
+
+/*
+@description: The identity with its "The" settled by the heading, waiting up
+to HEADING_WAIT_MS for the heading to show this item's name. After an
+in-app navigation (the site's own search, seen live 2026-12-15 on "The Team
+Captain") the row can be built before the heading changes, and without a
+Steam Web API key nothing else settles it, so the snapshot showed the key
+hint. Returns at once when the fact is already known or the heading settles
+it; otherwise the identity unchanged after the wait.
+*/
+async function waitForHeadingTakesThe(identity, fallbackContent) {
+  const settled = settleTakesThe(identity, readHeadingText(fallbackContent));
+  if (settled.takesThe !== null) return settled;
+  return new Promise((resolve) => {
+    let timer = null;
+    const observer = new MutationObserver(() => {
+      const next = settleTakesThe(identity, readHeadingText(fallbackContent));
+      if (next.takesThe !== null) finish(next);
+    });
+    function finish(result) {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(result);
+    }
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    timer = setTimeout(() => finish(identity), HEADING_WAIT_MS);
+  });
 }
 
 // This page's own URL only ever carries the numeric priceindex
 // (knownEffectId), never the effect's plain name. Reverse-looked-up here,
 // straight off the same effectNameToId map getEffectId's own forward lookup
 // already uses, and passed through as knownEffectName so every downstream
-// use of classifiedsFilters.effectName (stntrading.eu's own
-// buildStnTradingHref included) gets it correctly, not just
+// use of the effect name (stntrading.eu's link included) gets it
+// correctly, not just
 // gladiator.tf/pricedb.io below. See #115.
 export async function resolveEffectNameById(effectId) {
   const effectNameToId = await getEffectNameToIdMap();
@@ -383,6 +431,72 @@ export function buildDisabledQuickLinkButton(label) {
 }
 
 /*
+@description: Builds the quick-links row for a resolved item, shared by this
+page, the create-suggestion page and a suggestion's own page. The order
+matches the item hover panel's own (gladiator.tf, pricedb.io, posts.tf,
+stntrading.eu, marketplace.tf, mannco.store), with snapshot first (the hover
+panel has none), from the link catalogue: it needs the item's "The", which
+each page settles its own way (a heading, a card title, else the schema), so
+without one it shows the key hint. Steam Market comes last (the same "The"
+rule), except for a Non-Tradable item (isTradable false).
+
+pricedb.io starts as a loading slot, settled after the row is on the page
+(settlePricedbSlot), so its lookup never holds the whole row back.
+
+@returns {Promise<{row: HTMLElement, pricedbSlot: HTMLElement}>}
+*/
+export async function buildQuickLinksRow(itemIdentity, { isTradable = true } = {}) {
+  const links = linksFor(itemIdentity);
+  // Festivized is unknown on these pages (the item name never says so, and
+  // Festivized items have no page of their own here, confirmed live), so
+  // marketplace.tf and mannco.store leave that filter out.
+  const festivizedUnknownLinks = linksFor({ ...itemIdentity, isFestivized: null });
+
+  const buttons = [];
+  buttons.push([
+    "snapshot",
+    hrefFor(links, DESTINATIONS.NEXT_BACKPACK_TF_SNAPSHOT),
+    needsKeyFor(links, DESTINATIONS.NEXT_BACKPACK_TF_SNAPSHOT) ? "needsKey" : null,
+    SNAPSHOT_KEY_HINT_TITLE,
+  ]);
+  buttons.push(["gladiator.tf", hrefFor(links, DESTINATIONS.GLADIATOR)]);
+  buttons.push(["pricedb.io", null, "loading"]);
+  const postsTfHref = hrefFor(links, DESTINATIONS.POSTS_TF);
+  if (postsTfHref) buttons.push(["posts.tf", postsTfHref, effectUnknownFor(links, DESTINATIONS.POSTS_TF) ? "effectUnknown" : null]);
+  // No Steam API key: posts.tf can't find the item's defindex, so it says
+  // so (the hover panel's key hint) rather than silently going missing.
+  else if (await postsTfNeedsApiKey(links)) buttons.push(["posts.tf", null, "postsTfNeedsKey"]);
+  buttons.push(["stntrading.eu", hrefFor(links, DESTINATIONS.STN_TRADING)]);
+  const marketplaceHref = hrefFor(festivizedUnknownLinks, DESTINATIONS.MARKETPLACE);
+  if (marketplaceHref) buttons.push(["marketplace.tf", marketplaceHref, effectUnknownFor(festivizedUnknownLinks, DESTINATIONS.MARKETPLACE) ? "effectUnknown" : null]);
+  buttons.push(["mannco.store", hrefFor(festivizedUnknownLinks, DESTINATIONS.MANNCO_STORE)]);
+  // Last, as in the hover panel (its own row there). Left out for a
+  // Non-Tradable item, which is never on the Market.
+  if (isTradable) {
+    const steamMarketHref = hrefFor(links, DESTINATIONS.STEAM_MARKET);
+    if (steamMarketHref) buttons.push(["Steam Market", steamMarketHref, effectUnknownFor(links, DESTINATIONS.STEAM_MARKET) ? "effectUnknown" : null]);
+    else if (needsKeyFor(links, DESTINATIONS.STEAM_MARKET)) buttons.push(["Steam Market", null, "needsKey", STEAM_MARKET_KEY_HINT_TITLE]);
+  }
+
+  const row = document.createElement("div");
+  row.className = ROW_CLASS;
+  let pricedbSlot = null;
+  buttons.forEach(([label, href, state, keyHintTitle]) => {
+    const el =
+      state === "loading"
+        ? (pricedbSlot = buildPricedbLoadingSlot())
+        : href || state === "postsTfNeedsKey" || state === "needsKey"
+          ? buildQuickLinkButton(label, href ?? "")
+          : buildDisabledQuickLinkButton(label);
+    if (state === "postsTfNeedsKey") applyPostsTfKeyHint(el);
+    if (state === "effectUnknown") applyEffectUnknownHint(el, true);
+    if (state === "needsKey") applyApiKeyHint(el, { label, title: keyHintTitle });
+    row.appendChild(el);
+  });
+  return { row, pricedbSlot };
+}
+
+/*
 @description: Resolves and (re)builds the quick-links row for the current
 item, replacing whatever this function built for a previous item.
 
@@ -406,7 +520,7 @@ async function addStatsPageQuickLinks() {
   const identity = resolveIdentityFromUrl();
   if (!identity) return;
 
-  const { itemName, qualityId, itemNameRaw, knownEffectId, killstreakTier, isAustralium } = identity;
+  const { itemNameRaw, knownEffectId, killstreakTier, isTradable } = identity;
 
   // Built synchronously, inserted immediately - unlike the quick-links row
   // below, the tier switcher needs no lookup at all, so there's no reason
@@ -421,60 +535,32 @@ async function addStatsPageQuickLinks() {
   // resolve a real effect name on its own.
   const knownEffectName = knownEffectId != null ? await resolveEffectNameById(knownEffectId) : null;
 
-  const resolved = await resolveStatsAndClassifieds(itemNameRaw, { knownEffectName, knownEffectId, knownKillstreakTier: killstreakTier });
+  // The heading keeps an item's "The" (the URL drops it: confirmed live,
+  // "Sub Zero Suit" has no snapshots, the heading says "The Sub Zero Suit").
+  // It may still show the previous item; only an exact match with this
+  // item's name counts, so that never leaks in.
+  const resolved = await resolveStatsAndClassifieds(itemNameRaw, {
+    knownEffectName,
+    knownEffectId,
+    knownKillstreakTier: killstreakTier,
+    shownName: readHeadingText(content),
+  });
 
   // The URL may have moved on again while the above was in flight - see
   // this function's own header note.
   if (window.location.href !== signature) return;
 
-  // gladiator.tf/pricedb.io are both community trading-price sites that
-  // expect the trading community's own "{Effect} {Item}" Unusual naming
-  // convention (e.g. "Purple Energy Team Captain"), never Steam's raw
-  // market_hash_name (which keeps the literal word "Unusual" - itemNameRaw's
-  // own shape, correct for
-  // resolveStatsAndClassifieds/marketplace.tf/stntrading.eu above but wrong
-  // for these two) - same distinction
-  // scrap.tf/itemLinks/resolveItemDetails.js's own searchDisplayName already
-  // establishes for the identical gap on that page. Falls back to
-  // itemNameRaw's own literal "Unusual " word when the effect name itself
-  // couldn't be resolved (an effect newer than the bundled table, with no
-  // Steam Web API key configured), same fallback
-  // that file's own version uses - gladiator.tf/pricedb.io still search
-  // SOMETHING rather than nothing in that case.
-  const searchDisplayName =
-    qualityId === QUALITY_ID_BY_NAME.Unusual && knownEffectName ? itemNameRaw.replace(/^Unusual\s+/, `${knownEffectName} `) : itemNameRaw;
+  // Read again now, after the lookups, waiting briefly if the heading still
+  // doesn't show this item (see waitForHeadingTakesThe).
+  const itemIdentity = await waitForHeadingTakesThe(resolved.itemIdentity, content);
+  if (window.location.href !== signature) return;
 
-  const buttons = [];
-  // First in the row. Same effect-name-substituted searchDisplayName
-  // gladiator.tf/pricedb.io use above (not itemNameRaw's own literal
-  // "Unusual" word) - confirmed live:
-  // "/classifieds/snapshots/Orbiting%20Planets%20Train%20of%20Thought", not
-  // "...Unusual%20Train...".
-  buttons.push(["snapshot", buildSnapshotHref(searchDisplayName)]);
-  // Right before marketplace.tf - same relative placement every other port
-  // of this button already uses (see scrap.tf/itemLinks/links.js's own
-  // buildStnTradingHref call site). Full "stntrading.eu" label, not the
-  // "STN" abbreviation, matching every other button in this same row (and
-  // the tooltip/popover ports of this same button on both UIs).
-  buttons.push(["stntrading.eu", buildStnTradingHref(itemNameRaw, resolved.classifiedsFilters)]);
-  if (resolved.marketplaceHref) buttons.push(["marketplace.tf", resolved.marketplaceHref]);
-  // mannco.store/gladiator.tf need no lookup, so they're never omitted for
-  // an item within this feature's own scope (see this file's own header
-  // note on why that's still safe to always show).
-  buttons.push(["mannco.store", buildMannStoreHref(itemName, qualityId, { killstreakTier, isAustralium, knownEffectName })]);
-  buttons.push(["gladiator.tf", buildGladiatorHref(searchDisplayName)]);
-  // Loading slot, settled after the row is on the page (settlePricedbSlot),
-  // so pricedb.io's lookup never holds the whole row back.
-  buttons.push(["pricedb.io", null, "loading"]);
-  if (resolved.postsTfHref) buttons.push(["posts.tf", resolved.postsTfHref]);
-
-  const row = document.createElement("div");
-  row.className = ROW_CLASS;
-  let pricedbSlot = null;
-  buttons.forEach(([label, href, state]) => {
-    const el = state === "loading" ? (pricedbSlot = buildPricedbLoadingSlot()) : href ? buildQuickLinkButton(label, href) : buildDisabledQuickLinkButton(label);
-    row.appendChild(el);
-  });
+  // pricedb.io searches by the item's community name ("{Effect} {Item}" for
+  // an Unusual, e.g. "Purple Energy Team Captain"), never Steam's "Unusual
+  // {Item}" (see the link catalogue). An Unusual whose effect couldn't be
+  // resolved keeps "Unusual", so it still searches SOMETHING.
+  const searchDisplayName = searchNameFor(linksFor(itemIdentity), DESTINATIONS.PRICEDB);
+  const { row, pricedbSlot } = await buildQuickLinksRow(itemIdentity, { isTradable });
 
   // The card may have been torn down/replaced by Vue while the above was in
   // flight - re-find it fresh rather than trusting the reference captured

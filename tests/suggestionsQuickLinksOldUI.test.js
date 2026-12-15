@@ -49,7 +49,7 @@ let pricedbSku = "36;3";
 let pricedbRateLimited = false;
 let lastPricedbQuery = null;
 
-const { suggestionsQuickLinks } = await import("../backpack.tf/oldUI/suggestionsQuickLinks/content.js");
+const { suggestionsQuickLinks } = await import("../backpack.tf/classicUI/suggestionsQuickLinks/content.js");
 const { __resetPricedbCacheForTests } = await import("../utils/pricedb.js");
 
 // Same hand-rolled fake DOM every other quick-links test file in this repo
@@ -254,6 +254,8 @@ function buildVotePage({
   quality = 3,
   qName = "Vintage",
   priceindex = "0",
+  craftable = "1",
+  qualityElevated = null,
 } = {}) {
   const panel = new FakeElement("div");
   panel.className = "item-panel";
@@ -269,7 +271,8 @@ function buildVotePage({
   item.setAttribute("data-quality", String(quality));
   item.setAttribute("data-q_name", qName);
   item.setAttribute("data-priceindex", priceindex);
-  item.setAttribute("data-craftable", "1");
+  item.setAttribute("data-craftable", craftable);
+  if (qualityElevated) item.setAttribute("data-quality_elevated", qualityElevated);
   item.setAttribute("data-tradable", "1");
   itemSingular.appendChild(item);
 
@@ -363,6 +366,20 @@ test("adds snapshot (first, linking to next.backpack.tf since classic has no sna
   // 14px bottom padding is overridden here) - see content.js's own header
   // note.
   assert.equal(wrap.style.paddingBottom, "10px");
+});
+
+test("REGRESSION: a Non-Craftable tile (data-craftable=0) and Strange tracking (data-quality_elevated=11) reach the links", async () => {
+  installGlobals();
+  const { panel } = buildVotePage({ name: "Camera Beard", baseName: "Camera Beard", craftable: "0", qualityElevated: "11" });
+  global.document = makeDocument([panel]);
+
+  suggestionsQuickLinks();
+  await flush();
+
+  assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Non-Craftable+Strange+Vintage+Camera+Beard");
+  const marketplace = new URL(getQuickLink("marketplace.tf")?.href);
+  assert.equal(marketplace.searchParams.get("scraftable"), "0");
+  assert.equal(marketplace.searchParams.get("sstrange"), "1");
 });
 
 test("does nothing on any page other than /vote/..., even with a matching item panel present", async () => {
@@ -521,5 +538,38 @@ test("REGRESSION: a Strangifier's links search the full item ('{target} Strangif
     const href = getQuickLink(label)?.href ?? "";
     assert.ok(href, `${label} should be present`);
     assert.match(decodeURIComponent(href.replace(/\+/g, " ")), /Cleaner's Carbine/, `${label} should name the target weapon: ${href}`);
+  }
+});
+
+// Confirmed live: next.backpack.tf's snapshot page only has data under "The
+// All-Father", while this page's item data says "All-Father". The schema's
+// own name carries the "The"; with no schema a bare name gets the key hint.
+test("REGRESSION: a bare name's snapshot takes its 'The' from the schema, or asks for the key without one", async () => {
+  const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
+  const originalGet = globalThis.chrome.storage.local.get;
+  const schema = { itemNameToDefindex: { "The All-Father": 647 }, defindexToItemName: {}, effectNameToId: {}, fetchedAt: Date.now(), schemaShapeVersion: 4 };
+  try {
+    for (const [stored, check] of [
+      [{ tf2SchemaCache: schema }, (snapshot) => assert.equal(snapshot.href, "https://next.backpack.tf/classifieds/snapshots/The%20All-Father")],
+      [{}, (snapshot) => assert.equal(snapshot.dataset.tf2teNeedsKey, "1")],
+    ]) {
+      globalThis.chrome.storage.local.get = async () => stored;
+      __resetSchemaCacheForTests();
+      installGlobals({ href: "https://backpack.tf/vote/Unique/All-Father/Tradable/Craftable", sku: null });
+      const { panel } = buildVotePage({ name: "All-Father", baseName: "All-Father", quality: 6, qName: "Unique" });
+      global.document = makeDocument([panel]);
+
+      suggestionsQuickLinks();
+      await flush();
+
+      // First in the row, then the hover popover's order (gladiator.tf
+      // first; this fixture has no pricedb.io result, so that slot goes).
+      const links = getQuickLinks();
+      check(links[0]);
+      assert.equal(links[1].textContent.trim(), "gladiator.tf");
+    }
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    __resetSchemaCacheForTests();
   }
 });

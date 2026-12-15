@@ -200,10 +200,11 @@ function mannStoreParams(button) {
 
 // Same shape confirmed live in next.backpack.tf's item-preview tooltip:
 // <a href="/classifieds?itemName=...&quality=11" class="btn btn-outline-brand btn-item-tooltip">
-function buildClassifiedsAnchor(itemName, qualityId, { scopedAttr = "data-v-b49f43c8", targetItem } = {}) {
+function buildClassifiedsAnchor(itemName, qualityId, { scopedAttr = "data-v-b49f43c8", targetItem, craftable } = {}) {
   const anchor = new FakeElement("a");
   let href = `/classifieds?itemName=${encodeURIComponent(itemName)}&quality=${qualityId}`;
   if (targetItem) href += `&targetItem=${encodeURIComponent(targetItem)}`;
+  if (craftable) href += `&craftable=${craftable}`;
   anchor.setAttribute("href", href);
   anchor.className = "btn btn-outline-brand btn-item-tooltip";
   if (scopedAttr) anchor.setAttribute(scopedAttr, "");
@@ -282,6 +283,7 @@ function buildTooltip({
   festivized,
   basicKillstreak,
   targetItem,
+  craftable,
   withMarketplace = false,
 } = {}) {
   const popper = new FakeElement("div");
@@ -301,7 +303,7 @@ function buildTooltip({
 
   if (skinName) popper.appendChild(buildSkinLink(skinName));
 
-  const anchor = buildClassifiedsAnchor(itemName, qualityId, { targetItem });
+  const anchor = buildClassifiedsAnchor(itemName, qualityId, { targetItem, craftable });
   const linksWrap = buildContentLinksRow(anchor);
   popper.appendChild(linksWrap);
 
@@ -333,6 +335,19 @@ test("plain Strange item with no killstreak/skin: search/quality set, festivized
   assert.equal(params.has("killstreaker"), false);
   assert.equal(params.has("paint"), false);
   assert.equal(params.has("effect"), false);
+});
+
+// mannco.store has no craftability filter; it names one "Uncraftable Camera
+// Beard" (confirmed live).
+test("a Non-Craftable item (craftable=0 on the anchor) searches mannco.store's 'Uncraftable {name}'", async () => {
+  installGlobals();
+  const { popper } = buildTooltip({ itemName: "Camera Beard", qualityId: 6, craftable: "0", withMarketplace: true });
+  global.document = makeDocument([popper]);
+
+  addMannStoreButton();
+  await flush();
+
+  assert.equal(mannStoreParams(getMannStoreButton()).get("search"), "Uncraftable Camera Beard");
 });
 
 test("Basic Killstreak (the 'Standard' attribute row) maps to killstreak=Killstreak", async () => {
@@ -507,9 +522,9 @@ test("builds a target-aware mannco.store search ('{target} Strangifier') for a S
 
   const params = mannStoreParams(getMannStoreButton());
   assert.equal(params.get("search"), "Widowmaker Strangifier");
-  // Confirmed-live shape is a bare "search" param alone - no quality/
-  // festivized/killstreak/warpaints structure for a target-item tool.
-  assert.equal(params.has("quality"), false);
+  // Confirmed-live shape: the full name plus quality=Unique, no festivized/
+  // killstreak/warpaints structure for a target-item tool.
+  assert.equal(params.get("quality"), "Unique");
   assert.equal(params.has("festivized"), false);
 });
 
@@ -529,8 +544,8 @@ test("builds a target-aware mannco.store search for a Strangifier Chemistry Set 
 
 // A Kit's Classifieds anchor names it just "Kit" (see
 // tooltipItemDetails.js's isKillstreakToolName); the full name is the
-// tooltip title. Same search shape as steamcommunity.com/shared/
-// quickLinkButtons.js's buildMannStoreHref for a Kit.
+// tooltip title. Same Kit search shape as every other source site (see
+// tests/linkCatalogue.test.js).
 test("REGRESSION: a Killstreak Kit searches by the tooltip title's full name plus its Sheen/Killstreaker, not the bare 'Kit' itemName", async () => {
   installGlobals();
   const { popper } = buildTooltip({
@@ -567,6 +582,19 @@ test("a Decorated Weapon skin sets warpaints to the skin name instead of 'No War
   const params = mannStoreParams(getMannStoreButton());
   assert.equal(params.get("warpaints"), "Potent Poison");
   assert.equal(params.get("festivized"), "Festivized");
+});
+
+// mannco.store has no "Decorated Weapon" quality: a skin on the plain
+// Decorated Weapon quality (15) searches as Unique.
+test("a Decorated Weapon skin on quality 15 searches as quality Unique, not 'Decorated Weapon'", async () => {
+  installGlobals();
+  const { popper } = buildTooltip({ itemName: "Rocket Launcher", qualityId: 15, skinName: "Potent Poison", withMarketplace: true });
+  global.document = makeDocument([popper]);
+
+  addMannStoreButton();
+  await flush();
+
+  assert.equal(mannStoreParams(getMannStoreButton()).get("quality"), "Unique");
 });
 
 test("does not insert a button when marketplace.tf's own button isn't there yet, but retries and succeeds once a later mutation adds it (doesn't permanently claim the signature early)", async () => {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findExistingLinkButton, insertLinkButton } from "../backpack.tf/oldUI/linkButtonsRow.js";
+import { findExistingLinkButton, insertLinkButton } from "../backpack.tf/classicUI/linkButtonsRow.js";
 
 // Same hand-rolled fake DOM as tests/addGladiatorButtonOldUI.test.js (see
 // that file's own header comment for why this repo hand-rolls this instead
@@ -170,7 +170,7 @@ test("orders buttons within the secondary row as marketplace.tf, mannco.store re
 });
 
 // Stntrading.eu added into the same secondary row, right before marketplace.tf -
-// see ../backpack.tf/oldUI/addStnButton/content.js's own header note.
+// see ../backpack.tf/classicUI/addStnButton/content.js's own header note.
 test("orders stntrading.eu before marketplace.tf and mannco.store in the secondary row, regardless of insertion order", () => {
   const { content, additionalLinks } = buildPopover();
   insertLinkButton(content, additionalLinks, buildButton("tf2te-mannco-store-button"), "tf2te-mannco-store-button");

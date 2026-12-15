@@ -21,10 +21,10 @@ async function routeBackpackTf() {
     !url.hostname.includes("next") &&
     (url.pathname.includes("stats") || url.pathname.includes("classifieds"))
   ) {
-    const { createKSButtons } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addKSButtons/content.js")
+    const { showKillstreakTierNav } = await import(
+      chrome.runtime.getURL("backpack.tf/classicUI/killstreakTierNav/content.js")
     );
-    createKSButtons(url);
+    showKillstreakTierNav(url);
     registry.label("Killstreak Buttons");
   }
 
@@ -68,6 +68,15 @@ async function routeBackpackTf() {
     addMannStoreButton();
     registry.label("Mannco.store Button");
 
+    // Item-preview hover tooltip's Steam Market button: site-wide, on its own
+    // row right under the Marketplace.tf button's row (see its own header
+    // note on the item's "The" and the key hint).
+    const { addSteamMarketButton } = await import(
+      chrome.runtime.getURL("backpack.tf/nextUI/addSteamMarketButton/content.js")
+    );
+    addSteamMarketButton();
+    registry.label("Steam Market Button");
+
     // Item-preview hover tooltip's gladiator.tf button: site-wide, same
     // self-scoping as the Marketplace.tf button just above (its own tooltip
     // Classifieds anchor) - deliberately independent of that feature's own
@@ -92,15 +101,10 @@ async function routeBackpackTf() {
     registry.label("PriceDB.io Button");
 
     // Item-preview hover tooltip's posts.tf button: site-wide, same
-    // self-scoping as the buttons above. posts.tf's own search schema was
-    // reverse-engineered live (see utils/tf2StatsLinks/index.js's own
-    // buildPostsTfLink for the full write-up) and needs a real Valve
-    // defindex, unlike every other button here - resolveStatsAndClassifieds
-    // already resolves that via getItemDefindex. Generic items only for now
-    // (plain/painted/Unusual/Killstreak/Spelled) - Kits/Fabricators/War
-    // Paint tools/Decorated Weapons/target-item tools all resolve to no
-    // button, same "not built yet" scope gap addMannStoreButton documents
-    // for a similar set of item types.
+    // self-scoping as the buttons above. The link comes from the link
+    // catalogue (utils/tf2StatsLinks/linkCatalogue.js's posts.tf section:
+    // search format, and which items get a link); it needs the item's
+    // defindex, which resolveStatsAndClassifieds looks up.
     const { addPostsTfButton } = await import(
       chrome.runtime.getURL("backpack.tf/nextUI/addPostsTfButton/content.js")
     );
@@ -249,16 +253,16 @@ async function routeBackpackTf() {
     registry.label("Premium Search Last Seen Highlight");
   } else {
     const { fixTradeOfferLinks } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/fixTradeOfferLinks/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/fixTradeOfferLinks/content.js")
     );
     fixTradeOfferLinks();
     registry.label("Trade Offer Link Fix");
 
     // Item hover popover's stntrading.eu button: site-wide, same self-scoping
     // as the buttons below - inserted right before marketplace.tf in their
-    // shared "secondary" row (see oldUI/linkButtonsRow.js's own
+    // shared "secondary" row (see classicUI/linkButtonsRow.js's own
     // buttonOrder).
-    const { addStnButton } = await import(chrome.runtime.getURL("backpack.tf/oldUI/addStnButton/content.js"));
+    const { addStnButton } = await import(chrome.runtime.getURL("backpack.tf/classicUI/addStnButton/content.js"));
     addStnButton();
     registry.label("STNTrading.eu Button");
 
@@ -267,7 +271,7 @@ async function routeBackpackTf() {
     // "#popover-additional-links" row, which can appear anywhere classic
     // backpack.tf shows an item icon.
     const { addMarketplaceButton } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addMarketplaceButton/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/addMarketplaceButton/content.js")
     );
     addMarketplaceButton();
     registry.label("Marketplace.tf Button");
@@ -276,16 +280,25 @@ async function routeBackpackTf() {
     // as the Marketplace.tf button just above - needs no network call/schema
     // resolution at all (see its own header note).
     const { addMannStoreButton } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addMannStoreButton/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/addMannStoreButton/content.js")
     );
     addMannStoreButton();
     registry.label("Mannco.store Button");
+
+    // Item hover popover's Steam Market button: site-wide, on its own row
+    // under the stntrading.eu/marketplace.tf/mannco.store row (see
+    // classicUI/linkButtonsRow.js's own row groups).
+    const { addSteamMarketButton } = await import(
+      chrome.runtime.getURL("backpack.tf/classicUI/addSteamMarketButton/content.js")
+    );
+    addSteamMarketButton();
+    registry.label("Steam Market Button");
 
     // Item hover popover's gladiator.tf button: site-wide, same self-scoping
     // as the buttons above - deliberately independent of Marketplace.tf's own
     // success/failure (see its own header note on why).
     const { addGladiatorButton } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addGladiatorButton/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/addGladiatorButton/content.js")
     );
     addGladiatorButton();
     registry.label("Gladiator.tf Button");
@@ -294,22 +307,16 @@ async function routeBackpackTf() {
     // the buttons above. Resolved via pricedb.io's own /api/search (see
     // utils/pricedb.js's own header note), not a manually built SKU.
     const { addPricedbButton } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addPricedbButton/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/addPricedbButton/content.js")
     );
     addPricedbButton();
     registry.label("PriceDB.io Button");
 
     // Item hover popover's posts.tf button: site-wide, same self-scoping as
-    // the buttons above. posts.tf's own search schema was reverse-engineered
-    // live (see utils/tf2StatsLinks/index.js's own buildPostsTfLink) and
-    // needs a real Valve defindex, unlike every button above -
-    // resolveStatsAndClassifieds already resolves that via getItemDefindex.
-    // Generic items only for now (plain/painted/Unusual/Killstreak/Spelled) -
-    // Kits/Fabricators/War Paint tools/Decorated Weapons/target-item tools
-    // all resolve to no button, same scope gap the next.backpack.tf version
-    // has too.
+    // the buttons above. The link comes from the link catalogue, same as
+    // the next.backpack.tf version.
     const { addPostsTfButton } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/addPostsTfButton/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/addPostsTfButton/content.js")
     );
     addPostsTfButton();
     registry.label("posts.tf Button");
@@ -320,7 +327,7 @@ async function routeBackpackTf() {
     // panel's own ".stats-header-panel", so a no-op everywhere else (see
     // its own header note on scope: plain items and Unusuals only for now).
     const { statsPageQuickLinks } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/statsPageQuickLinks/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/statsPageQuickLinks/content.js")
     );
     statsPageQuickLinks();
     registry.label("Stats Page Quick Links");
@@ -332,7 +339,7 @@ async function routeBackpackTf() {
     // finding that panel (see its own header note: no killstreak-tier
     // switcher here, this page has none).
     const { suggestionsQuickLinks } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/suggestionsQuickLinks/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/suggestionsQuickLinks/content.js")
     );
     suggestionsQuickLinks();
     registry.label("Suggestions Quick Links");
@@ -342,7 +349,7 @@ async function routeBackpackTf() {
     // whichever of its own target selectors is present (listing titles,
     // /stats page titles, hover popover titles).
     const { copyItemName } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/copyItemName/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/copyItemName/content.js")
     );
     copyItemName();
     registry.label("Copy Item Name");
@@ -351,7 +358,7 @@ async function routeBackpackTf() {
     // whatever carries data-spell_1, which only ever shows up on real item
     // elements (classifieds listings today, but not tied to that page).
     const { spellHighlight } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/spellHighlight/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/spellHighlight/content.js")
     );
     spellHighlight();
     registry.label("Spell Highlight");
@@ -360,7 +367,7 @@ async function routeBackpackTf() {
     // profile page's own .user-link/"Profile Information" markup, so this
     // is a no-op everywhere else.
     const { profileTradeLink } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/profileTradeLink/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/profileTradeLink/content.js")
     );
     profileTradeLink();
     registry.label("Profile Trade Link");
@@ -371,7 +378,7 @@ async function routeBackpackTf() {
     // dropdown (#classmenu) is already present, so this is a no-op
     // everywhere else.
     const { effectClassFilter } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/effectClassFilter/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/effectClassFilter/content.js")
     );
     effectClassFilter();
     registry.label("Effect Class Filter");
@@ -380,7 +387,7 @@ async function routeBackpackTf() {
     // explicit pathname check (see its own header note on why a DOM-only
     // signal isn't reliable here), so a no-op everywhere else.
     const { unusualCategoryFilter } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/unusualCategoryFilter/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/unusualCategoryFilter/content.js")
     );
     unusualCategoryFilter();
     registry.label("Unusual Category Filter");
@@ -389,7 +396,7 @@ async function routeBackpackTf() {
     // sort menu: site-wide - self-scopes off #inventory-sort-menu's own
     // presence, unique to that page, so a no-op everywhere else.
     const { inventoryGroupBy } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/inventoryGroupBy/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/inventoryGroupBy/content.js")
     );
     inventoryGroupBy();
     registry.label("Inventory Group By");
@@ -399,7 +406,7 @@ async function routeBackpackTf() {
     // #backpack (same reasoning inventoryGroupBy above already establishes
     // for this exact page).
     const { listingQueue } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/listingQueue/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/listingQueue/content.js")
     );
     listingQueue();
     registry.label("Listing Queue");
@@ -408,7 +415,7 @@ async function routeBackpackTf() {
     // Texture Name field: site-wide - self-scopes off that field's own
     // presence (Premium-only, so a no-op for non-Premium users).
     const { premiumSearchSkinAutocomplete } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/premiumSearchSkinAutocomplete/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/premiumSearchSkinAutocomplete/content.js")
     );
     premiumSearchSkinAutocomplete();
     registry.label("Premium Search Skin Autocomplete");
@@ -417,7 +424,7 @@ async function routeBackpackTf() {
     // the two features above (its own ".premium-search-results" presence
     // check) - a no-op everywhere else, including for a non-Premium user.
     const { premiumSearchLastSeenHighlight } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/premiumSearchLastSeenHighlight/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/premiumSearchLastSeenHighlight/content.js")
     );
     premiumSearchLastSeenHighlight();
     registry.label("Premium Search Last Seen Highlight");
@@ -429,7 +436,7 @@ async function routeBackpackTf() {
     // see its own header note). Shows a "needs a key" button with no Steam
     // Web API key configured.
     const { effectCategoryFilter } = await import(
-      chrome.runtime.getURL("backpack.tf/oldUI/effectCategoryFilter/content.js")
+      chrome.runtime.getURL("backpack.tf/classicUI/effectCategoryFilter/content.js")
     );
     effectCategoryFilter();
     registry.label("Effect Category Filter");
@@ -437,12 +444,12 @@ async function routeBackpackTf() {
     // Spell filter toggle button: only on classifieds pages, in the shared
     // controls row underneath the Killstreak-tier nav (#ks-tier-nav) the
     // block above already inserted - see
-    // backpack.tf/oldUI/classifiedsControlsRow.js's own header note on that
+    // backpack.tf/classicUI/classifiedsControlsRow.js's own header note on that
     // shared row (moved out of the nav's own line, so the Killstreak-tier
     // nav gets a whole row to itself).
     if (url.pathname.includes("classifieds")) {
       const { spellFilterToggle } = await import(
-        chrome.runtime.getURL("backpack.tf/oldUI/spellFilterToggle/content.js")
+        chrome.runtime.getURL("backpack.tf/classicUI/spellFilterToggle/content.js")
       );
       spellFilterToggle();
       registry.label("Spell Filter Toggle (old UI)");
@@ -455,10 +462,19 @@ async function routeBackpackTf() {
       // classifiedsControlsRow.js's own header note on why no explicit
       // "insert after X" logic is needed here).
       const { strangeFilterToggle } = await import(
-        chrome.runtime.getURL("backpack.tf/oldUI/strangeFilterToggle/content.js")
+        chrome.runtime.getURL("backpack.tf/classicUI/strangeFilterToggle/content.js")
       );
       strangeFilterToggle();
       registry.label("Strange Filter Toggle (old UI)");
+
+      // Festivized filter toggle: same mechanism, for listings whose item
+      // carries data-festivized="1" (classic's search has no Festivized
+      // filter of its own). Lands after the Strange toggle by call order.
+      const { festivizedFilterToggle } = await import(
+        chrome.runtime.getURL("backpack.tf/classicUI/festivizedFilterToggle/content.js")
+      );
+      festivizedFilterToggle();
+      registry.label("Festivized Filter Toggle (old UI)");
 
       // Free-text listing search box: classic /classifieds has no way to
       // narrow a generic crafting-material search (Strangifier/Chemistry
@@ -467,7 +483,7 @@ async function routeBackpackTf() {
       // shared controls row, after the spell/Strange toggle buttons above,
       // same "call order decides position" reasoning.
       const { classifiedsSearchFilter } = await import(
-        chrome.runtime.getURL("backpack.tf/oldUI/classifiedsSearchFilter/content.js")
+        chrome.runtime.getURL("backpack.tf/classicUI/classifiedsSearchFilter/content.js")
       );
       classifiedsSearchFilter();
       registry.label("Classifieds Search Filter");

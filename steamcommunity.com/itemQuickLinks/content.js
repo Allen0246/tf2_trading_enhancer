@@ -2,42 +2,37 @@
 @description: Adds a
 next.backpack.tf:/backpack.tf:/gladiator.tf/pricedb.io/stntrading.eu/marketplace.tf/mannco.store/Steam
 Market quick-link block next to an item's title on a steamcommunity.com
-inventory page - same link set (and shared
-resolveStatsAndClassifieds/createSteamMarketLink logic) as
+inventory page - same link set (and shared resolveStatsAndClassifieds and
+link catalogue logic) as
 steamcommunity.com/marketListingLinks and steamcommunity.com/marketListingModal
 already use on the Market listing page (with Unusual effect/Killstreak
 attribute/paint filtering, not just the bare item name) - plus
 gladiator.tf/pricedb.io/mannco.store, mirroring backpack.tf's own item hover
 tooltip/popover (backpack.tf/nextUI/addGladiatorButton,
-backpack.tf/nextUI/addPricedbButton, backpack.tf/oldUI/addMannStoreButton - see
+backpack.tf/nextUI/addPricedbButton, backpack.tf/classicUI/addMannStoreButton - see
 each's own header note for the confirmed-live URL schemes), built here straight
-off resolveStatsAndClassifieds' own resolved itemName/classifiedsFilters
+off resolveStatsAndClassifieds' own item identity
 instead of re-deriving them from page DOM the way those tooltip/popover
 versions had to - this page already resolves all of it for the
 marketplace.tf/Steam Market links above. stntrading.eu added right before
 marketplace.tf, same relative placement every other port of this button already
-uses (utils/tf2StatsLinks/index.js's buildStnTradingHref). Both button rows render
+uses (from the link catalogue). Both button rows render
 compact (smaller padding/font, tighter gap - see buildLinksBlock's own note) so
 all 7 buttons still fit across the same 2 rows once stntrading.eu joined them.
 */
 import {
   resolveStatsAndClassifieds,
-  createSteamMarketLink,
-  isUnusualEffectIdUnresolved,
-  isPostsTfUnresolved,
-  buildStnTradingHref,
-  buildPricedbSearchName,
-  buildGladiatorHref,
 } from "../../utils/tf2StatsLinks/index.js";
 import { getPlayerItemsById } from "../../utils/tf2PlayerItems.js";
 import { isSheenKillstreakerFilterEnabled, SHEEN_KILLSTREAKER_FILTER_ENABLED_KEY } from "../../utils/sheenKillstreakerFilterSetting.js";
+import { linksFor, hrefFor, searchNameFor, effectUnknownFor, needsKeyFor, DESTINATIONS } from "../../utils/tf2StatsLinks/linkCatalogue.js";
 import { findItemPicture, showEffectBehindPicture } from "../shared/itemEffectBackground.js";
 import { getItemNameByDefindex, hasSteamApiKey } from "../../utils/tf2Schema.js";
 import { QUALITY_NAME_BY_ID, QUALITY_COLOR_BY_NAME } from "../../utils/tf2Quality.js";
 import { searchPricedbSkuStatus } from "../../utils/pricedb.js";
 import {
   applyApiKeyHint,
-  applyPostsTfKeyHint,
+  applyEffectUnknownHint,
   fillPricedbSlot,
   STATS_KEY_HINT_LABEL,
   STATS_KEY_HINT_TITLE,
@@ -48,8 +43,8 @@ import {
   createButtonLink,
   createDisabledButtonLink,
   createPricedbLoadingSlot,
+  createPostsTfButton,
   buildButtonRow,
-  buildMannStoreHref,
 } from "../shared/quickLinkButtons.js";
 
 const LINKS_CLASS = "tf2te-market-links";
@@ -458,10 +453,10 @@ function resolveIsMarketable(container, fallbackWhenUnknown) {
 // prefix in its own on-page title - Steam's real convention only ever adds
 // that prefix for the second case. The item's own description panel carries
 // a plain "( Not Usable in Crafting )" notice line instead - the same phrase
-// createSteamMarketLink's own marketFilterTerms already uses for an ORDINARY
-// non-craftable item's Steam Market search term (unrelated to this DOM read
-// - that's a hardcoded string literal it always uses once it already knows
-// isNonCraftable is true, not something parsed off the page). See #65.
+// the link catalogue's Steam Market rule uses as the search term for an
+// ORDINARY non-craftable item (unrelated to this DOM read - that's a
+// hardcoded string it uses once it knows the item is Non-Craftable, not
+// something parsed off the page). See #65.
 const NOT_USABLE_IN_CRAFTING_PATTERN = /Not\s+Usable\s+in\s+Crafting/i;
 
 function isPermanentlyNonCraftable(container) {
@@ -1144,6 +1139,20 @@ function readItemSignals(panel) {
 }
 
 /*
+@description: The Steam Market link, or null when it would only repeat the
+"View in Community Market" link Steam's own item panel already shows. It
+earns its place by its q= search terms: the Unusual effect, "Not Usable in
+Crafting", or the Killstreaker/Sheen (the link catalogue leaves those out
+when the user switched that filter off).
+@param {?string} href - the link catalogue's Steam Market link.
+@returns {?string}
+*/
+export function narrowsSteamMarketListing(href) {
+  if (!href) return null;
+  return new URL(href).searchParams.get("q") ? href : null;
+}
+
+/*
 @description: Builds the full
 next.backpack.tf/backpack.tf/gladiator.tf/pricedb.io/posts.tf/stntrading.eu/marketplace.tf/mannco.store/Steam
 Market block. The two button rows (gladiator.tf+pricedb.io+posts.tf, then
@@ -1157,21 +1166,22 @@ like everything else this block links to, so each site's row gets its own
 per-item history icon (https://{site}/item/{assetId}) alongside its
 existing stats/classifieds icons when this is available.
 @param {?string} gladiatorHref - gladiator.tf's own search link, always
-buildable once itemName has resolved (no item-type gap, see buildGladiatorHref).
+buildable once itemName has resolved (no item-type gap, see the link catalogue).
 @param {?Element} pricedbSlot - pricedb.io's loading slot
 (createPricedbLoadingSlot), settled by insertQuickLinks via fillPricedbSlot
 once the block is on the page: the real link, the rate-limit countdown, or
 removed for "no listing". null leaves pricedb.io out.
-resolved.postsTfHref (already part of resolved, no separate param needed -
-see utils/tf2StatsLinks/index.js's own buildPostsTfLink) is null for the
-same item-type gaps as backpack.tf/nextUI/addPostsTfButton documents
-(Kits/Fabricators/War Paint tools/Decorated Weapons/target-item tools).
-@param {?string} mannStoreHref - mannco.store's own filtered-search link, null
-for the item-type shapes buildMannStoreHref hasn't been built for yet.
-@param {string} stnHref - stntrading.eu's own item page link, always buildable
-once itemName has resolved (buildStnTradingHref falls back to Steam's own
-market_hash_name for the general case - see its own note), same "never
-omitted" treatment every other port of this button already gets.
+posts.tf's link comes from the link catalogue off resolved.itemIdentity (no
+separate param needed); no link for the items posts.tf doesn't cover.
+@param {?string} mannStoreHref - mannco.store's own filtered-search link from
+the link catalogue, null where it has none (a War Paint).
+@param {string} stnHref - stntrading.eu's own item page link from the link
+catalogue, there whenever itemName has resolved, same "never omitted"
+treatment every other port of this button gets.
+@param {{href: ?string, effectUnknown: boolean}} marketplace - marketplace.tf's
+link from the link catalogue, and whether it searches every Unusual effect.
+@param {boolean} [sheenKillstreakerFilter] - the popup's sheen/killstreaker
+filter setting, for the classifieds searches.
 @param {boolean} hasKey - whether a Steam Web API key is saved. Links that
 can't resolve only for lack of one get the compact key hint instead (one
 stats/classifieds prompt that also covers posts.tf, or posts.tf's own); with
@@ -1187,6 +1197,8 @@ function buildLinksBlock({
   pricedbSlot = null,
   mannStoreHref,
   stnHref,
+  marketplace = {},
+  sheenKillstreakerFilter = true,
   hasKey,
 }) {
   const wrapper = document.createElement("div");
@@ -1197,34 +1209,48 @@ function buildLinksBlock({
   wrapper.style.alignItems = "flex-start";
   wrapper.style.gap = "5px";
 
-  // bp.tf/next.bp.tf's own stats AND classifieds links both need the exact
-  // numeric effect id to point at the SPECIFIC effect this item actually has
-  // - see isUnusualEffectIdUnresolved's own note (utils/tf2StatsLinks/
-  // index.js) for the full reasoning (shared with stntrading.eu/link2Backpack/
-  // content.js's own identical check). Hidden here rather than shown
-  // pointing at a generic/wrong page - the key prompt below covers telling
-  // the user why.
-  const unusualEffectIdUnresolved = isUnusualEffectIdUnresolved(resolved.classifiedsFilters);
+  // An Unusual whose effect number isn't known keeps its stats and
+  // classifieds links, each searching every effect and marked with the "!".
+  const statsLinks = linksFor(resolved.itemIdentity);
+  const classifiedsLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter });
 
   // One compact prompt where the stats rows would be, when only a missing
   // key stands in their way. It covers posts.tf too (see postsTfButton).
-  const statsNeedKey = (resolved.statsUnresolved || unusualEffectIdUnresolved) && !hasKey;
+  // Both stats pages need the same lookup, so either one's state stands for
+  // both.
+  const statsNeedKey = needsKeyFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS) && !hasKey;
   if (statsNeedKey) {
     const keyButton = createDisabledButtonLink(STATS_KEY_HINT_LABEL, { compact: true });
     applyApiKeyHint(keyButton, { label: STATS_KEY_HINT_LABEL, title: STATS_KEY_HINT_TITLE });
     wrapper.appendChild(buildButtonRow([keyButton], null, { compact: true }));
   }
 
-  if (!unusualEffectIdUnresolved) {
-    const nextHistoryHref = assetId ? `https://next.backpack.tf/item/${assetId}` : null;
-    const classicHistoryHref = assetId ? `https://backpack.tf/item/${assetId}` : null;
+  const nextHistoryHref = assetId ? `https://next.backpack.tf/item/${assetId}` : null;
+  const classicHistoryHref = assetId ? `https://backpack.tf/item/${assetId}` : null;
 
-    const nextRow = createStatsRow("next.backpack.tf", resolved.nextBpStatsHref, resolved.nextClassifiedsHref, nextHistoryHref);
-    if (nextRow) wrapper.appendChild(nextRow);
+  const nextRow = createStatsRow(
+    "next.backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    nextHistoryHref,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.NEXT_BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
+  if (nextRow) wrapper.appendChild(nextRow);
 
-    const classicRow = createStatsRow("backpack.tf", resolved.bpStatsHref, resolved.classifiedsHref, classicHistoryHref);
-    if (classicRow) wrapper.appendChild(classicRow);
-  }
+  const classicRow = createStatsRow(
+    "backpack.tf",
+    hrefFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+    hrefFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    classicHistoryHref,
+    {
+      statsEffectUnknown: effectUnknownFor(statsLinks, DESTINATIONS.BACKPACK_TF_STATS),
+      classifiedsEffectUnknown: effectUnknownFor(classifiedsLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    }
+  );
+  if (classicRow) wrapper.appendChild(classicRow);
 
   // Two rows: gladiator.tf/pricedb.io on their own (same pairing
   // backpack.tf/nextUI/addGladiatorButton's own row already establishes
@@ -1234,27 +1260,17 @@ function buildLinksBlock({
   // Steam Market has no backpack.tf equivalent to match, so it joins that
   // row here as the third). posts.tf joins this same row, right after
   // pricedb.io (matching backpack.tf/nextUI/addPostsTfButton's own
-  // placement) - resolved.postsTfHref already comes for free off the same
-  // resolveStatsAndClassifieds call this file already makes (see that
-  // function's own header note in utils/tf2StatsLinks/index.js), so no new
-  // resolution logic is needed here at all.
-  let postsTfButton = null;
-  if (resolved.postsTfHref) {
-    postsTfButton = createButtonLink("posts.tf", resolved.postsTfHref, { compact: true });
-  } else if (!hasKey && !statsNeedKey && isPostsTfUnresolved(resolved.classifiedsFilters, resolved.postsTfHref)) {
-    postsTfButton = createDisabledButtonLink("posts.tf", { compact: true });
-    applyPostsTfKeyHint(postsTfButton);
-  }
+  // placement); its link comes from the link catalogue.
+  const postsTfButton = createPostsTfButton(linksFor(resolved.itemIdentity), { showKeyHint: !hasKey && !statsNeedKey, compact: true });
 
   const gladiatorRowButtons = [createButtonLink("gladiator.tf", gladiatorHref, { compact: true }), pricedbSlot, postsTfButton].filter(Boolean);
   if (gladiatorRowButtons.length) wrapper.appendChild(buildButtonRow(gladiatorRowButtons, "3px", { compact: true }));
 
   // stntrading.eu right before marketplace.tf - same relative placement
-  // every other port of this button already uses (see
-  // scrap.tf/itemLinks/links.js's own buildStnTradingHref call site).
+  // every other port of this button uses.
   const marketplaceRowButtons = [
     createButtonLink("stntrading.eu", stnHref, { compact: true }),
-    createButtonLink("marketplace.tf", resolved.marketplaceHref, { compact: true }),
+    applyEffectUnknownHint(createButtonLink("marketplace.tf", marketplace.href, { compact: true }), marketplace.effectUnknown),
     createButtonLink("mannco.store", mannStoreHref, { compact: true }),
     createButtonLink("Steam Market", steamMarketHref, { compact: true }),
   ].filter(Boolean);
@@ -1368,9 +1384,9 @@ async function insertQuickLinks() {
     removeExistingLinksUi(container);
     title.insertAdjacentElement("afterend", buildLoadingNotice());
 
-    // Read once per run, not per button - only gates the mannco.store
-    // button's own knownSignals below (resolveStatsAndClassifieds/
-    // createSteamMarketLink already gate themselves internally, see
+    // Read once per run, not per button - handed to the link catalogue for
+    // the mannco.store and Steam Market links below
+    // (resolveStatsAndClassifieds gates its own filters internally, see
     // resolveClassifiedsFilters' own note). Deliberately does NOT null out
     // knownSheenName/knownKillstreakerName themselves - resolveKillstreakTier
     // above already used the RAW values to detect Basic/Specialized/
@@ -1465,7 +1481,7 @@ async function insertQuickLinks() {
     }
 
     // withPermanentNonCraftablePrefix corrects itemName BEFORE it reaches
-    // resolveStatsAndClassifieds/createSteamMarketLink below - fixing this
+    // resolveStatsAndClassifieds below - fixing this
     // one shared source string, rather than each downstream consumer's own
     // independent "Non-Craftable " prefix derivation separately.
     const itemName = withPermanentNonCraftablePrefix(realName || displayName, panel);
@@ -1476,7 +1492,7 @@ async function insertQuickLinks() {
     // trip, so the rest of the row is shown as soon as
     // resolveStatsAndClassifieds resolves and the pricedb.io button settles
     // afterward via fillPricedbSlot below. knownPaintName is passed into resolveStatsAndClassifieds below
-    // (not just threaded into buildMannStoreHref) so classicPaintId/nextPaintId
+    // (not just into the mannco.store link) so classicPaintId/nextPaintId
     // (see that file's own note) actually reflect a Painted item - a real Paint
     // and a "paint"-type Spell (e.g. "Spectral Spectrum") can both apply to the
     // same item at once, see resolveClassifiedsFilters' own note on why neither
@@ -1496,34 +1512,45 @@ async function insertQuickLinks() {
       knownKillstreakTier,
       knownPaintName,
       allowSkinWithoutWearTier: !isMarketable,
+      // Steam's names keep an item's "The".
+      shownName: itemName,
     });
 
     if (container.dataset.tf2teLinksRequestKey !== requestKey) return;
 
     // Gated on isMarketable (resolveRealItemName's own case 1) - the one
     // signal here backed by an actual "View in Community Market" link found
-    // on the page, false for every other case. See #71.
-    const steamMarketHref = isMarketable && resolved.classifiedsFilters ? createSteamMarketLink(itemName, resolved.classifiedsFilters) : null;
-    // gladiator.tf names an Unusual "{Effect} {Item}", same as pricedb.io.
-    const gladiatorHref = buildGladiatorHref(buildPricedbSearchName(itemName, resolved.classifiedsFilters));
-    const mannStoreHref = resolved.classifiedsFilters
-      ? buildMannStoreHref(
-          resolved.classifiedsFilters,
-          {
-            knownEffectName,
-            knownSheenName: sheenKillstreakerFilterEnabled ? knownSheenName : null,
-            knownKillstreakerName: sheenKillstreakerFilterEnabled ? knownKillstreakerName : null,
-            knownPaintName,
-          },
-          itemName
-        )
+    // on the page, false for every other case. See #71. Steam's own panel
+    // already has that link, so the button only shows when it narrows the
+    // listing further (see narrowsSteamMarketListing).
+    const steamMarketHref = isMarketable
+      ? narrowsSteamMarketListing(hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.STEAM_MARKET))
       : null;
-    const stnHref = buildStnTradingHref(itemName, resolved.classifiedsFilters);
+    // gladiator.tf and pricedb.io search by the item's community name.
+    const gladiatorHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.GLADIATOR);
+    const mannStoreHref = hrefFor(linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled }), DESTINATIONS.MANNCO_STORE);
+    const stnHref = hrefFor(linksFor(resolved.itemIdentity), DESTINATIONS.STN_TRADING);
+    const marketplaceLinks = linksFor(resolved.itemIdentity, { sheenKillstreakerFilter: sheenKillstreakerFilterEnabled });
+    const marketplace = {
+      href: hrefFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+      effectUnknown: effectUnknownFor(marketplaceLinks, DESTINATIONS.MARKETPLACE),
+    };
     const assetId = findActiveAssetId();
     const hasKey = await hasSteamApiKey();
     if (container.dataset.tf2teLinksRequestKey !== requestKey) return;
     const pricedbSlot = createPricedbLoadingSlot({ compact: true });
-    const block = buildLinksBlock({ resolved, steamMarketHref, assetId, gladiatorHref, pricedbSlot, mannStoreHref, stnHref, hasKey });
+    const block = buildLinksBlock({
+      resolved,
+      steamMarketHref,
+      assetId,
+      gladiatorHref,
+      pricedbSlot,
+      mannStoreHref,
+      stnHref,
+      marketplace,
+      sheenKillstreakerFilter: sheenKillstreakerFilterEnabled,
+      hasKey,
+    });
 
     removeExistingLinksUi(container);
     if (!block) return;
@@ -1533,7 +1560,7 @@ async function insertQuickLinks() {
     // A block Steam wipes meanwhile is rebuilt (with its own lookup) by
     // the next mutation, so a disconnected slot is simply dropped.
     fillPricedbSlot(pricedbSlot, {
-      lookup: () => searchPricedbSkuStatus(buildPricedbSearchName(itemName, resolved.classifiedsFilters)),
+      lookup: () => searchPricedbSkuStatus(searchNameFor(linksFor(resolved.itemIdentity), DESTINATIONS.PRICEDB)),
       buildLink: (href) => createButtonLink("pricedb.io", href, { compact: true }),
       isCurrent: () => container.dataset.tf2teLinksRequestKey === requestKey,
     });

@@ -28,7 +28,7 @@ globalThis.chrome = {
   },
 };
 
-const { resolveUnusualEffect, createBpStatsLinkUnusual } = await import("../utils/tf2StatsLinks/unusual.js");
+const { resolveUnusualEffect } = await import("../utils/tf2StatsLinks/unusual.js");
 const { __resetSchemaCacheForTests } = await import("../utils/tf2Schema.js");
 
 test("resolveUnusualEffect finds an effect name embedded in the raw item name and strips it out", async () => {
@@ -150,22 +150,6 @@ test("resolveUnusualEffect falls back to the caller's own knownEffectName text w
   assert.equal(resolved.effectName, "Some Unlisted Effect");
 });
 
-test("createBpStatsLinkUnusual appends the effect id as a trailing path segment when present", async () => {
-  const url = await createBpStatsLinkUnusual("Unusual Team Captain Burning Flames", false);
-  assert.equal(url, "https://backpack.tf/stats/Unusual/Team%20Captain/Tradable/Craftable/13");
-});
-
-test("createBpStatsLinkUnusual has no trailing segment at all for a no-effect Unusual", async () => {
-  const url = await createBpStatsLinkUnusual("Unusual Horseless Headless Horsemann's Headtaker", false);
-  assert.equal(
-    url,
-    "https://backpack.tf/stats/Unusual/Horseless%20Headless%20Horsemann's%20Headtaker/Tradable/Craftable"
-  );
-});
-
-// The static effect table includes short names ("Hot", "Cool") that are
-// also fragments of real item names. A plain substring match stripped
-// "Unusual Hottie's Hoodie" down to "tie's Hoodie" with effect "Hot".
 test("resolveUnusualEffect never matches an effect name inside a longer word of the item's own name", async () => {
   __resetSchemaCacheForTests();
   const hoodie = await resolveUnusualEffect("Unusual Hottie's Hoodie");

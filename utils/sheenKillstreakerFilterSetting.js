@@ -2,7 +2,7 @@
 @description: Shared on/off switch for the Sheen/Killstreaker filtering this
 extension bakes into classic/next.backpack.tf classifieds, marketplace.tf,
 mannco.store, and Steam Market outbound links (utils/tf2StatsLinks/index.js,
-steamcommunity.com/shared/quickLinkButtons.js, backpack.tf/oldUI+nextUI's own
+steamcommunity.com/shared/quickLinkButtons.js, backpack.tf/classicUI+nextUI's own
 addMannStoreButton, scrap.tf/itemLinks): some users want the tier-only search
 Valve's own classifieds already narrows to (Specialized/Professional
 Killstreak) without ALSO pinning to one exact Sheen/Killstreaker combination,

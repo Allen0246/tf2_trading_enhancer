@@ -303,21 +303,37 @@ test("adds backpack.tf/next.backpack.tf/gladiator.tf/pricedb.io/stntrading.eu/ma
   assert.ok(getQuickLink("backpack.tf"));
   assert.ok(getQuickLink("next.backpack.tf"));
   // URLSearchParams' own form-encoding DOES escape an apostrophe (%27,
-  // gladiator.tf below), but buildStnTradingHref builds its own query
+  // gladiator.tf below), but the stntrading.eu link builds its own path
   // manually via encodeURIComponent, which deliberately leaves one
   // unescaped (it's in that function's own "never escaped" set) - two
   // different, both-correct encodings for the same literal character.
   assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Max%27s+Severed+Head");
   assert.equal(getQuickLink("pricedb.io")?.href, "https://pricedb.io/item/162%3B6");
   assert.equal(getQuickLink("stntrading.eu")?.href, "https://stntrading.eu/item/tf2/Max's+Severed+Head");
-  // resolved.marketplaceHref was already available from
-  // resolveStatsAndClassifieds, just never pushed onto the buttons array.
+  // From the link catalogue, like every other destination here.
   assert.ok(getQuickLink("marketplace.tf"));
   assert.ok(getQuickLink("Steam Market"));
   assert.equal(lastPricedbQuery, "Max's Severed Head");
   // Never a mannco.store button - this page IS mannco.store.
   const labels = getQuickLinks().map((l) => l.textContent);
   assert.equal(labels.some((l) => l.includes("mannco.store")), false);
+});
+
+// Seen live (2026-12-15): the title reads "The Team Captain", pricedb.io
+// finds nothing for that, so its button went missing. The title keeps "The"
+// (Steam Market needs it); pricedb.io and gladiator.tf go without it.
+test("REGRESSION: a title with 'The' keeps it for Steam Market and stntrading.eu, but pricedb.io and gladiator.tf search without it", async () => {
+  installGlobals();
+  const { card } = buildItemDetailsCard({ itemName: "The Team Captain", qualityName: "Unique", isCraftable: true });
+  global.document = makeDocument([card]);
+
+  itemQuickLinks();
+  await flush();
+
+  assert.equal(lastPricedbQuery, "Team Captain");
+  assert.equal(getQuickLink("gladiator.tf")?.href, "https://gladiator.tf/sales?item=Team+Captain");
+  assert.equal(getQuickLink("Steam Market")?.href, "https://steamcommunity.com/market/listings/440/The%20Team%20Captain");
+  assert.equal(getQuickLink("stntrading.eu")?.href, "https://stntrading.eu/item/tf2/The+Team+Captain");
 });
 
 test("prefixes 'Non-Craftable ' when the Craftable row reads 'No'", async () => {
@@ -555,6 +571,24 @@ test("pairs each backpack.tf stats button with its classifieds search as one spl
   assert.match(nextStats.href, /^https:\/\/next\.backpack\.tf\/stats\//);
   assert.match(nextClassifieds.href, /^https:\/\/next\.backpack\.tf\/classifieds\?/);
   assert.equal(nextClassifieds.title, "next.backpack.tf classifieds");
+});
+
+test("an Unusual whose effect isn't known: both halves of each pair search every effect and carry the '!'", async () => {
+  installGlobals();
+  const { card } = buildItemDetailsCard({ itemName: "Unusual Team Captain", qualityName: "Unusual" });
+  global.document = makeDocument([card]);
+
+  itemQuickLinks();
+  await flush();
+
+  const pairs = getRow().querySelectorAll(".tf2te-mannco-quick-link-pair");
+  assert.equal(pairs.length, 2);
+  for (const pair of pairs) {
+    const [stats, classifieds] = pair.children;
+    assert.equal(stats.dataset.tf2teEffectUnknown, "1");
+    assert.equal(classifieds.dataset.tf2teEffectUnknown, "1");
+    assert.equal(new URL(classifieds.href).searchParams.has("particle"), false);
+  }
 });
 
 // Seen live: an Unusual's card title is "{Effect} ★ Unusual {Item}", and the

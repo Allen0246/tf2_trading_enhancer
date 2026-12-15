@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { estimateStartingPrice } from "../backpack.tf/oldUI/listingQueue/priceHint.js";
+import { estimateStartingPrice } from "../backpack.tf/classicUI/listingQueue/priceHint.js";
 
 test("splits a ref price into whole keys + a metal remainder when a live key value is available", () => {
   // Confirmed live: "Vintage Blutsauger" - data-price="2.44" (ref), well

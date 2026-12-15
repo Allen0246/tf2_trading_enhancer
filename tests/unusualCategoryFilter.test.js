@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unusualCategoryFilter } from "../backpack.tf/oldUI/unusualCategoryFilter/content.js";
+import { unusualCategoryFilter } from "../backpack.tf/classicUI/unusualCategoryFilter/content.js";
 
 // Minimal hand-rolled fakes (see tests/helpers/fakeDom.js's own header on why
 // this repo hand-rolls rather than pulling in jsdom). Item/level-bar shapes
