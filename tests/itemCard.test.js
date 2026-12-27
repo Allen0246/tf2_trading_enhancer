@@ -578,6 +578,60 @@ test("an Unusualifier whose taunt isn't in the schema, with a key saved: those b
   assert.equal(buttons.some((b) => b.dataset?.tf2teNeedsKey === "1" && !b.textContent.includes("stats")), false);
 });
 
+// Seen live on a scrap.tf raffle: a player-listed Strange's title carries its
+// rank in place of "Strange", so every link searched "Fabulous Polar Pullover".
+async function rankedCardButtons(storage) {
+  const originalGet = globalThis.chrome.storage.local.get;
+  const originalSend = globalThis.chrome.runtime.sendMessage;
+  const sent = [];
+  globalThis.chrome.storage.local.get = async () => storage;
+  globalThis.chrome.runtime.sendMessage = async (msg) => {
+    sent.push(msg);
+    return originalSend(msg);
+  };
+  __resetSchemaCacheForTests();
+  __resetPricedbCacheForTests();
+  try {
+    const { update } = createItemCard();
+    await update(
+      "Fabulous Polar Pullover",
+      fakeItemEl({ classes: ["quality11"], defindex: "30329", dataContent: "Level 62<br/>Painted Peculiarly Drab Tincture<br/>2,962 Points Scored" })
+    );
+    await flush();
+    const cardEl = document.documentElement.querySelector("#tf2te-item-card");
+    const buttons = [];
+    const walk = (el) => (el.tagName === "A" || el.tagName === "SPAN" ? buttons.push(el) : (el.children ?? []).forEach(walk));
+    cardEl.querySelector(".tf2te-item-card-btns").children.forEach(walk);
+    return { title: cardEl.querySelector(".tf2te-item-card-name").textContent, buttons, sent };
+  } finally {
+    globalThis.chrome.storage.local.get = originalGet;
+    globalThis.chrome.runtime.sendMessage = originalSend;
+    __resetSchemaCacheForTests();
+  }
+}
+
+test("a title that may carry a Strange rank, without a Steam key: one key prompt replaces every link, nothing is looked up", async () => {
+  const { title, buttons, sent } = await rankedCardButtons({});
+  assert.equal(title, "Strange Fabulous Polar Pullover");
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].dataset.tf2teNeedsKey, "1");
+  assert.match(buttons[0].textContent, /resolve this item's links/);
+  assert.match(buttons[0].title, /Strange rank/);
+  // No pricedb.io search for the wrong name.
+  assert.equal(sent.some((msg) => /pricedb/.test(msg?.url ?? "")), false);
+});
+
+test("a ranked title with the schema: links search the real name, no rank", async () => {
+  const { buttons } = await rankedCardButtons({
+    steamApiKey: "x",
+    tf2SchemaCache: { itemNameToDefindex: { "Polar Pullover": 30329 }, defindexToItemName: { 30329: "Polar Pullover" }, effectNameToId: {}, tauntIconToItemName: {}, fetchedAt: Date.now(), schemaShapeVersion: 4 },
+  });
+  const hrefs = buttons.map((b) => b.href).filter(Boolean);
+  assert.ok(hrefs.some((h) => /Polar(%20|\+)Pullover/.test(h)), hrefs.join("\n"));
+  assert.equal(hrefs.some((h) => /Fabulous/.test(h)), false, hrefs.join("\n"));
+  assert.equal(buttons.some((b) => /resolve this item's links/.test(b.textContent)), false);
+});
+
 test("update() titles a Taunt Unusualifier with its target taunt, while gladiator.tf searches its full name", async () => {
   const originalGet = globalThis.chrome.storage.local.get;
   globalThis.chrome.storage.local.get = async () => ({

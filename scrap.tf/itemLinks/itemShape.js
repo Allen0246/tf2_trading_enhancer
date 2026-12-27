@@ -8,6 +8,7 @@ resolve one slice; links.js turns the finished shape into URLs.
 import { getEffectId, getItemDefindex, getItemNameByDefindex, getCanonicalItemName, getTauntNameByIcon, iconNameFromUrl, hasSchemaAccess } from "../../utils/tf2Schema.js";
 import { getQualityNameFromClassList } from "../../utils/tf2Quality.js";
 import { stripNamePrefix } from "../../utils/tf2ItemName.js";
+import { findStrangeRank } from "../../utils/strangeRanks.js";
 import { PAINT_IDS } from "../../utils/tf2AttributeIds.js";
 import { getKillstreakTier } from "../shared/getKillstreakTier.js";
 import { detectSkin } from "./skinDetection.js";
@@ -21,6 +22,7 @@ import {
   getKillstreakerName,
   isFestivized,
   isMarkedUncraftableInTooltip,
+  getStrangeScore,
 } from "./tooltipData.js";
 
 // Matches a Name Tag'd item's tooltip title: Steam shows `<Quality> "<custom
@@ -53,6 +55,42 @@ async function resolveCustomNamedItem(name, itemEl) {
   const realName = defindex ? await getItemNameByDefindex(defindex) : null;
 
   return realName ? match[1] + realName : name;
+}
+
+/*
+@description: Removes the Strange rank a player-listed item (auction, raffle)
+carries in its scrap.tf title: "Fabulous Polar Pullover" (seen live, the rank
+in place of "Strange", like in game; data-defindex of the Polar Pullover) has
+to search "Polar Pullover". scrap.tf's own stock always has 0 kills, so its
+titles never carry one. Australiums count kills too: "Hale's Own Australium
+Rocket Launcher" (an Australium shares the normal weapon's defindex). Only removed when both hold: the title
+ends with the schema's own name for the tile's data-defindex, and a rank name
+(utils/strangeRanks.js) sits in the words before it. That keeps item names
+that start with a rank word ("Dapper Disguise", "Sharp Dresser") and the other
+words before the name ("Australium", a killstreak tier) intact.
+@returns {{name: string, rankUnverified: boolean}} rankUnverified: the item
+has a score above 0, so its title may carry a rank, and there is no item
+schema (no Steam API key) to check it: every link built from the name could
+be wrong (the card asks for the key instead).
+*/
+async function stripStrangeRank(name, itemEl) {
+  const unchanged = { name, rankUnverified: false };
+
+  const defindexAttr = itemEl.getAttribute("data-defindex");
+  const realName = defindexAttr ? await getItemNameByDefindex(Number(defindexAttr)) : null;
+  if (realName) {
+    if (!name.endsWith(" " + realName)) return unchanged;
+    const found = findStrangeRank(name.slice(0, -realName.length - 1));
+    if (!found) return unchanged;
+    return { name: found.without ? `${found.without} ${realName}` : realName, rankUnverified: false };
+  }
+
+  // With the schema, a defindex it doesn't know (or no defindex) is left as
+  // it is: a key wouldn't help. Without it, any score above 0 asks for the
+  // key (the user's rule): a rank needs a score, and no rank list is relied
+  // on to spot one. A score of 0 (scrap.tf's own stock) never has a rank.
+  if (await hasSchemaAccess()) return unchanged;
+  return { name, rankUnverified: getStrangeScore(itemEl) > 0 };
 }
 
 const KILLSTREAK_PREFIX_BY_TIER = ["", "Killstreak ", "Specialized Killstreak ", "Professional Killstreak "];
@@ -137,11 +175,14 @@ export async function detectItemShape(rawName, itemEl) {
   // corrupts quality/skin/tool-variant detection just as much as it corrupts
   // the final display name if left unresolved.
   const nameTagResolved = await resolveCustomNamedItem(rawName, itemEl);
+  // A player-listed Strange can carry its rank in the title, which breaks
+  // every link the same way (see stripStrangeRank).
+  const { name: rankStripped, rankUnverified } = await stripStrangeRank(nameTagResolved, itemEl);
 
   // scrap.tf's data-title text can be mis-spelled even for a genuine item
   // (see getCanonicalItemName). A no-op for quality-prefixed names, which
   // never match a schema key; it helps bare Unique-quality names. See #151.
-  const name = await getCanonicalItemName(nameTagResolved);
+  const name = await getCanonicalItemName(rankStripped);
   // Whether that correction could run: only then does a bare name without
   // "The" mean the item takes none.
   const nameCheckedBySchema = await hasSchemaAccess();
@@ -264,6 +305,9 @@ export async function detectItemShape(rawName, itemEl) {
     baseName,
     // Whether the schema corrected the name (see itemIdentity.js's takesThe).
     nameCheckedBySchema,
+    // The title may carry a Strange rank that can't be checked without the
+    // item schema, so no link can be trusted (see stripStrangeRank).
+    rankUnverified,
 
     // --- Botkiller weapon variant ---
     isBotkiller,

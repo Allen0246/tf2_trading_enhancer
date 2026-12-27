@@ -40,6 +40,12 @@ export const GLADIATOR_KEY_HINT_TITLE = "The gladiator.tf link needs a Steam Web
 // too; it covers posts.tf as well, so posts.tf gets no hint of its own then.
 export const STATS_KEY_HINT_LABEL = "Set Steam API key for stats/classifieds";
 export const STATS_KEY_HINT_TITLE = "Stats, classifieds and posts.tf links need a Steam Web API key. Click to add one (one-time setup).";
+// Stands in for every link button when a scrap.tf title may carry a Strange
+// rank ("Strange Fabulous Polar Pullover") that only the item schema can
+// tell from the item's real name: every link would search the wrong name.
+export const RANK_KEY_HINT_LABEL = "Set Steam API key to resolve this item's links";
+export const RANK_KEY_HINT_TITLE =
+  "This item's name may include its Strange rank (like Fabulous or Hale's Own), so every link would search the wrong name. A Steam Web API key lets the extension look up the real name. Click to add one (one-time setup).";
 
 // No key advice: an unknown effect is almost always one the page doesn't show
 // (a Steam Market listing page covers every effect); a shown one resolves

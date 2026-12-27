@@ -16,6 +16,8 @@ import {
   GLADIATOR_KEY_HINT_TITLE,
   STATS_KEY_HINT_LABEL,
   STATS_KEY_HINT_TITLE,
+  RANK_KEY_HINT_LABEL,
+  RANK_KEY_HINT_TITLE,
   retryAtFromNow,
 } from "../../utils/linkButtonStates.js";
 import { buildSteamMarketName } from "./links.js";
@@ -44,6 +46,7 @@ import { itemIdentityFromShape } from "./itemIdentity.js";
 @property {Promise<{href: ?string, needsKey: boolean, effectUnknown: boolean}>} postsTfPromise - resolves to the posts.tf href (or null), whether a null href is only because no Steam Web API key is saved, and whether the link searches every Unusual effect - splice in via insertPostsTfResult/insertPostsTfPlaceholder
 @property {boolean} postsTfApplies - whether posts.tf covers this item at all (the link catalogue's posts.tf rule) - only reserve/splice a slot for it when true
 @property {boolean} statsUnresolved - whether the stats key prompt shows, for insertPostsTfResult's own redundant-prompt check
+@property {boolean} linksUnresolved - the title may carry a Strange rank that can't be checked without a Steam Web API key: `links` is only the key prompt, with no pricedb.io/posts.tf slot to fill in
 @property {{href: ?string, effectUnknown: boolean}} classifieds - classic backpack.tf classifieds search, and whether it searches every Unusual effect
 @property {{href: ?string, effectUnknown: boolean}} nextClassifieds - the same for next.backpack.tf
 */
@@ -101,7 +104,10 @@ export async function resolveItemDetails(name, itemEl) {
   // when it settles. See #132. Before the lookup the identity has no
   // defindex, so the catalogue says "needs a key" exactly for the items
   // posts.tf covers.
-  const postsTfApplies = needsKeyFor(linksFor(itemIdentity), DESTINATIONS.POSTS_TF);
+  // A title that may carry an unchecked Strange rank gets no links at all
+  // (one key prompt instead, see below), so nothing is looked up for it.
+  const linksUnresolved = shape.rankUnverified;
+  const postsTfApplies = !linksUnresolved && needsKeyFor(linksFor(itemIdentity), DESTINATIONS.POSTS_TF);
   const postsTfPromise = (postsTfApplies ? getItemDefindex(schemaNameOf(itemIdentity)) : Promise.resolve(null)).then(async (defindex) => {
     const postsTfLinks = linksFor({ ...itemIdentity, defindex });
     return {
@@ -127,7 +133,7 @@ export async function resolveItemDetails(name, itemEl) {
       rateLimited,
       retryAt: rateLimited ? retryAtFromNow(retryAfterMs) : null,
     }));
-  const pricedbPromise = lookupPricedb();
+  const pricedbPromise = linksUnresolved ? Promise.resolve({ href: null, rateLimited: false, retryAt: null }) : lookupPricedb();
 
   // Plain (no Strange/Killstreak/etc) weapons have no Steam Market listing of
   // their own - the /buy/weapons page is exactly that case, so skip the
@@ -164,7 +170,7 @@ export async function resolveItemDetails(name, itemEl) {
     const href = hrefFor(links, destination);
     return href ? [{ label, href, ...extra }] : [];
   };
-  const links = [
+  const linkRow = [
     ...(statsNeedKey ? [{ label: STATS_KEY_HINT_LABEL, href: null, needsKey: true, title: STATS_KEY_HINT_TITLE }] : []),
     ...statsEntries,
     // Same row order as steamcommunity.com/itemQuickLinks. pricedb.io and
@@ -179,6 +185,7 @@ export async function resolveItemDetails(name, itemEl) {
     // A bare name the schema couldn't settle "The" for gets the key hint.
     ...(isPlainWeaponsPage ? [] : linkOrKeyHint("Steam Market", filteredLinks, DESTINATIONS.STEAM_MARKET, STEAM_MARKET_KEY_HINT_TITLE)),
   ];
+  const links = linksUnresolved ? [{ label: RANK_KEY_HINT_LABEL, href: null, needsKey: true, title: RANK_KEY_HINT_TITLE }] : linkRow;
 
   // The title drops "Unusual " (the purple color and the Effect line already
   // say it), and the "Strange " a Strange-tracking one's market name has in
@@ -221,10 +228,11 @@ export async function resolveItemDetails(name, itemEl) {
     lookupPricedb,
     postsTfPromise,
     postsTfApplies,
-    statsUnresolved: statsNeedKey,
+    statsUnresolved: statsNeedKey || linksUnresolved,
+    linksUnresolved,
     // Shown paired with their stats button (itemCard.js).
-    classifieds: classifiedsEntry(filteredLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
-    nextClassifieds: classifiedsEntry(filteredLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
+    classifieds: linksUnresolved ? { href: null, effectUnknown: false } : classifiedsEntry(filteredLinks, DESTINATIONS.BACKPACK_TF_CLASSIFIEDS),
+    nextClassifieds: linksUnresolved ? { href: null, effectUnknown: false } : classifiedsEntry(filteredLinks, DESTINATIONS.NEXT_BACKPACK_TF_CLASSIFIEDS),
   };
 }
 

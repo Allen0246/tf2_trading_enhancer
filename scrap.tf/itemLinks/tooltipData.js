@@ -48,6 +48,17 @@ export function getLevel(itemEl) {
 }
 
 /*
+@description: A Strange item's score from its count line ("2,962 Points
+Scored" on a cosmetic, seen live on a scrap.tf raffle; "123 Kills" on a
+weapon): the first line that is a number followed by words. null when there
+is no such line.
+*/
+export function getStrangeScore(itemEl) {
+  const match = getDataContentText(itemEl).match(/^([\d,]+)\s+[A-Za-z][^:\n]*$/m);
+  return match ? Number(match[1].replace(/,/g, "")) : null;
+}
+
+/*
 @description: Extracts the paint name (e.g. "A Distinctive Lack of Hue" from
 "Painted A Distinctive Lack of Hue").
 */

@@ -57,6 +57,9 @@ const ITEM_CARD_STYLE = `
     font-size:12px;
   }
   #tf2te-item-card .btn:hover{ background: #201c1a; }
+  /* scrap.tf's own .btn is white-space:nowrap, so a long key prompt ("Set
+     Steam API key to resolve this item's links") ran out of the card. */
+  #tf2te-item-card .btn[data-tf2te-needs-key="1"]{ white-space:normal; max-width:100%; box-sizing:border-box; text-align:left; }
   #tf2te-item-card .tf2te-item-card-history-btn{ display:inline-flex; align-items:center; justify-content:center; }
   #tf2te-item-card .tf2te-item-card-btn-loading{ opacity:0.55; cursor:default; }
   #tf2te-item-card .tf2te-item-card-btn-loading:hover{ background: #352f2c; }
@@ -188,7 +191,7 @@ export function createItemCard() {
 
     const {
       displayName, qualityColor, level, isFestivized, killstreakTierName, paintName, paintColor, effectName, spellName, sheenName, killstreakerName, skinLabel, isUncraft, links,
-      pricedbPromise, lookupPricedb, postsTfPromise, postsTfApplies, statsUnresolved, classifieds, nextClassifieds,
+      pricedbPromise, lookupPricedb, postsTfPromise, postsTfApplies, statsUnresolved, linksUnresolved, classifieds, nextClassifieds,
     } = await resolveItemDetails(name, itemEl);
 
     if (token !== updateToken) return; // a newer item was selected while this resolved
@@ -361,6 +364,12 @@ export function createItemCard() {
     let postsTfResult; // undefined = still pending (show the placeholder, only if postsTfApplies)
 
     function rebuildRow() {
+      // Only the key prompt (a possible Strange rank in the title): no
+      // pricedb.io/posts.tf slot, not even a placeholder.
+      if (linksUnresolved) {
+        renderButtons(links);
+        return;
+      }
       let currentLinks = links;
 
       if (postsTfApplies) {

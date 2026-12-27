@@ -9,6 +9,7 @@ import {
   getKillstreakerName,
   isFestivized,
   isMarkedUncraftableInTooltip,
+  getStrangeScore,
 } from "../scrap.tf/itemLinks/tooltipData.js";
 
 // Fakes the subset of the item element these extractors actually read.
@@ -120,4 +121,14 @@ test("extractors return null when the item element has no data-content attribute
   assert.equal(getKillstreakerName(el), null);
   assert.equal(isFestivized(el), false);
   assert.equal(isMarkedUncraftableInTooltip(el), false);
+});
+
+test("getStrangeScore reads the count line (commas allowed), and nothing else", () => {
+  assert.equal(getStrangeScore(fakeItemEl("Level 62<br/>Painted Peculiarly Drab Tincture<br/>2,962 Points Scored<br/>Contributed by: OJM")), 2962);
+  assert.equal(getStrangeScore(fakeItemEl("Level 1<br>123 Kills")), 123);
+  assert.equal(getStrangeScore(fakeItemEl("Level 10<br>0 Points Scored")), 0);
+  // "Level 17" starts with a word; a "Name: 12" Strange Part line has a colon.
+  assert.equal(getStrangeScore(fullFixture), null);
+  assert.equal(getStrangeScore(fakeItemEl("Level 5<br>Kills While Explosive Jumping: 12")), null);
+  assert.equal(getStrangeScore(fakeItemEl(null)), null);
 });
